@@ -1,7 +1,7 @@
 <p align="center">
   <a href="https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4">
     <picture>
-      <source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/demo-hd.avif">
+      <source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/demo-72.avif">
       <img src="docs/lunet/lunet-cover.png" width="100%" alt="Watch Lunet in action. Start folders, audio, local transcription, weather and Codex usage.">
     </picture>
   </a>

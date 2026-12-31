@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4">
     <picture>
-      <source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/demo-hd.avif">
+      <source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/demo-72.avif">
       <img src="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/lunet-cover.png" width="100%" alt="Watch the 24-second Lunet demo">
     </picture>
   </a>
@@ -42,4 +42,4 @@ The `check-*.txt` files are for the updater. For manual verification, compare `G
 
 [Start and windows](https://github.com/Tsunamlas/Lunet/blob/main/docs/FEATURES.md#start) · [TinyASR](https://github.com/Tsunamlas/Lunet/blob/main/docs/FEATURES.md#voice) · [Screenshots and OCR](https://github.com/Tsunamlas/Lunet/blob/main/docs/FEATURES.md#screenshots) · [Usage estimates](https://github.com/Tsunamlas/Lunet/blob/main/docs/FEATURES.md#ai-usage)
 
-Interface previews use sample data. The original video predates the release of the additional TinyASR language packs. They are available now.
+Interface previews use sample data. To try offline dictation, open TinyASR near the clock, choose one of 72 languages and download its language pack.
