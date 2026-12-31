@@ -749,11 +749,8 @@ impl Page {
         if !matches!(p, Place::Chrome(_)) || (s.unit.is_none() && s.drag.is_none()) {
             return s.r;
         }
-        let bounds = if s.unit.as_deref().is_some_and(lunet_core::tools::quick_member) {
-            crate::icon_order::quick_bounds(&self.out.spots).unwrap_or(s.r)
-        } else { s.r };
         // Hit rectangles meet exactly. Only the visible feedback is inset.
-        bounds.inset(1.5, 4.)
+        s.r.inset(1.5, 4.)
     }
 
     /// A place gives way under the finger and lights up from there; `None` when it is let go.

@@ -5,12 +5,12 @@ try {
     # Resolve the original Node and CodeBurn bundle from the matching release.
     if (!(Test-Path -LiteralPath './cb-tools.tar.xz')) {
         $inputPath=(Resolve-Path -LiteralPath './Lunet-Portable.exe').Path
-        if ((Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash -ne '21C1F9C34C07923E5FE42619C3998EDB5A522DC413A02BD23A19E6162263D543') {
-            throw 'Place the original Lunet-Portable.exe from 0.7.10 next to this script'
+        if ((Get-FileHash -LiteralPath $inputPath -Algorithm SHA256).Hash -ne '57DF6542823247CBACFFB64897B6B3630A6D9D2101C3A644E89FD8890A201428') {
+            throw 'Place the original Lunet-Portable.exe from 0.7.11 next to this script'
         }
         $data=[IO.File]::ReadAllBytes($inputPath)
         $archive=[byte[]]::new(26569796)
-        [Array]::Copy($data,6285007,$archive,0,$archive.Length)
+        [Array]::Copy($data,6284639,$archive,0,$archive.Length)
         [IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'cb-tools.tar.xz'),$archive)
     }
     $env:LUNET_CODEBURN_ZIP = (Resolve-Path -LiteralPath './cb-tools.tar.xz').Path

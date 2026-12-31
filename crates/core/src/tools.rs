@@ -304,12 +304,6 @@ impl Config {
         self.tools.enabled.contains(&feature)
     }
 }
-/// A single slot for ordering and anchoring, with separate button actions.
-pub const QUICK_STATUS: &str = "quick:status";
-pub fn quick_member(key: &str) -> bool {
-    matches!(key, "network" | "sound" | "battery")
-}
-
 fn valid(s: &str) -> bool {
     !s.trim().is_empty() && s.len() < 2048 && !s.chars().any(char::is_control)
 }
@@ -344,13 +338,20 @@ impl Tools {
         self.shape.repair();
         let mut seen_icons=BTreeSet::new();
         self.icon_order.truncate(256);
-        // Older layouts could put these buttons on three different surfaces.
-        // Keep the first saved position and its anchor, even on PCs without a battery.
-        for key in self.icon_order.iter_mut().filter(|key| quick_member(key)) {
-            if let Some(anchor) = self.icon_anchors.remove(key) {
-                self.icon_anchors.entry(QUICK_STATUS.to_owned()).or_insert(anchor);
+        // Expand layouts saved by the grouped tray build. Keep individual
+        // positions (including hidden controls) when the profile has them.
+        if let Some(at) = self.icon_order.iter().position(|k| k == "quick:status") {
+            let anchor = self.icon_anchors.remove("quick:status");
+            self.icon_order.retain(|k| k != "quick:status");
+            for id in ["battery", "sound", "network"] {
+                if !self.icon_order.iter().any(|k| k == id) {
+                    self.icon_order.insert(at, id.to_owned());
+                    if let Some(a) = anchor {
+                        self.icon_anchors.entry(id.to_owned()).or_insert(a);
+                    }
+                }
             }
-            *key = QUICK_STATUS.to_owned();
+            self.icon_order.truncate(256);
         }
         self.icon_order.retain(|id|valid(id)&&seen_icons.insert(id.clone()));
         self.icon_anchors.retain(|key, anchor| seen_icons.contains(key) && Island::ALL.contains(anchor));
@@ -481,19 +482,25 @@ mod grouping_tests {
 mod tests {
     use super::*;
     #[test]
-    fn quick_settings_repair_keeps_one_slot_and_the_first_anchor() {
+    fn legacy_status_group_splits_once_without_moving_other_icons() {
         let mut t = Tools::default();
-        t.icon_order = ["pin:x", "sound", "bell", "network", "clock", "battery"].map(String::from).into();
-        t.icon_anchors.insert("sound".into(), Island::Pill);
-        t.icon_anchors.insert("battery".into(), Island::Apps);
+        t.icon_order = ["pin:x", "quick:status", "bell", "clock"].map(String::from).into();
+        t.icon_anchors.insert("quick:status".into(), Island::Pill);
         t.icon_anchors.insert("clock".into(), Island::ShowDesktop);
-        for _ in 0..2 {
-            t.repair();
-            assert_eq!(t.icon_order, ["pin:x", QUICK_STATUS, "bell", "clock"]);
-            assert_eq!(t.icon_anchors.len(), 2);
-            assert_eq!(t.icon_anchors[QUICK_STATUS], Island::Pill);
-            assert_eq!(t.icon_anchors["clock"], Island::ShowDesktop);
+        t.repair();
+        assert_eq!(t.icon_order, ["pin:x", "network", "sound", "battery", "bell", "clock"]);
+        assert_eq!(t.icon_anchors.len(), 4);
+        for id in ["network", "sound", "battery"] {
+            assert_eq!(t.icon_anchors[id], Island::Pill);
         }
+        t.icon_order.swap(2, 4);
+        t.icon_anchors.insert("sound".into(), Island::Apps);
+        t.repair();
+        assert_eq!(t.icon_order, ["pin:x", "network", "bell", "battery", "sound", "clock"]);
+        assert_eq!(t.icon_anchors["sound"], Island::Apps);
+        assert_eq!(t.icon_anchors["network"], Island::Pill);
+        assert_eq!(t.icon_anchors["battery"], Island::Pill);
+        assert_eq!(t.icon_anchors["clock"], Island::ShowDesktop);
     }
     #[test]
     fn icon_anchors_survive_relaunch_and_stale_keys_are_pruned() {

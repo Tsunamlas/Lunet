@@ -508,14 +508,58 @@ pub fn battery_tip(b: &lunet_platform::power::Battery) -> String {
 }
 
 const BATTERY_SLOT: f32 = 18.;
+const TRAY_INK: f32 = 16.;
+const TRAY_STROKE: f32 = 1.2;
+
+// Keep the same 16 DIP silhouette as the level changes. The icon's
+// centre never depends on a variable-width glyph or a percentage label.
+fn tray_network(ui: &Ui, r: Rect) {
+    let (x, y) = (r.cx(), r.cy());
+    let n = &ui.st.net;
+    let ink = if n.online { ui.c.text } else { ui.c.dim };
+    if n.name.is_empty() {
+        ui.p.icon(g::OFFLINE, r, TRAY_INK, ink);
+    } else if n.wireless {
+        let center = (x, y + 4.75);
+        for (level, radius) in [(2, 3.8), (3, 7.0), (4, 10.2)] {
+            let color = if n.bars >= level { ink } else { ink.alpha(0.32) };
+            ui.p.arc(center, radius, 1.4, -0.127, 0.127, color);
+        }
+        ui.p.circle(x, center.1, 1.25, ink);
+    } else {
+        ui.p.stroke(rect(x - 8., y - 7., TRAY_INK, 11.), 2., TRAY_STROKE, ink);
+        ui.p.fill(rect(x - 0.65, y + 3.5, 1.3, 3.), 0., ink);
+        ui.p.fill(rect(x - 4., y + 5.8, 8., TRAY_STROKE), 0.6, ink);
+    }
+}
+
+fn tray_sound(ui: &Ui, r: Rect) {
+    let (x, y) = (r.cx(), r.cy());
+    let s = &ui.st.sound;
+    let ink = if s.muted { ui.c.dim } else { ui.c.text };
+    ui.p.outline(&[
+        [x - 7.4, y - 2.4], [x - 4.7, y - 2.4], [x - 1., y - 5.65],
+        [x - 1., y + 5.65], [x - 4.7, y + 2.4], [x - 7.4, y + 2.4],
+    ], TRAY_STROKE, ink);
+    if s.muted {
+        for dy in [-2.6, 2.6] {
+            ui.p.line([x + 2., y - dy], [x + 7.5, y + dy], TRAY_STROKE, ink);
+        }
+    } else {
+        for (threshold, radius) in [(0., 3.25), (0.33, 5.85), (0.66, 8.4)] {
+            let color = if s.volume > threshold { ink } else { ink.alpha(0.30) };
+            ui.p.arc((x - 1., y), radius, TRAY_STROKE, 0.145, 0.355, color);
+        }
+    }
+}
 
 fn battery_bounds(r: Rect) -> Rect {
     // The two-pixel terminal shares the same slot as the shell. Large power
     // cards keep their own scale; tray glyphs match the 15-DIP Fluent icons.
     let small = r.w <= 30.;
-    let (w, h) = if small { (BATTERY_SLOT, 10.) } else { (r.w, 23.) };
+    let (w, h) = if small { (TRAY_INK, 10.) } else { (r.w, 23.) };
     let slot = r.center(w, h);
-    rect(slot.x + 0.5, slot.y, slot.w - if small { 3. } else { 4. }, h)
+    if small { rect(slot.x, slot.y, w - 2.25, h) } else { rect(slot.x + 0.5, slot.y, w - 4., h) }
 }
 
 pub fn battery_shape(ui: &mut Ui, r: Rect, b: &lunet_platform::power::Battery) {
@@ -559,64 +603,9 @@ fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
 
-// Fluent reserves the space for all three sound waves even at zero volume.
-// Centre the visible speaker in its cell without moving the hit target.
-fn speaker_offset(glyph: char, size: f32) -> f32 {
-    if glyph == g::MUTE { return size / 32.; }
-    let waves = g::VOLUME.iter().position(|&v| v == glyph).unwrap_or(3);
-    size * (3 - waves) as f32 * 3. / 32.
-}
-
-fn quick_status(f: &mut Flow, st: &State, cell: f32) {
-    let b = &st.cfg.bar;
-    let battery = st.battery.filter(|_| b.show_battery);
-    let count = usize::from(b.show_network) + usize::from(b.show_sound) + usize::from(battery.is_some());
-    let charge = battery.filter(|_| b.show_charge).map(|v| lunet_core::i18n::percent(v.percent));
-    let suffix = if let Some(value) = &charge {
-        let measure = |s| f.sh.measure(s, 12., 400, None).0;
-        4. + measure(&lunet_core::i18n::percent(100)).max(measure(value)).ceil() + 1.
-    } else { 0. };
-    f.add(cell * count as f32 + suffix, |ui, r| {
-        let c = ui.c;
-        ui.p.fill(r.inset(1.5, 4.), 8., c.text.alpha(0.055));
-        let mut x = r.x;
-        let quick = Act::Toggle(What::Quick(Quick::Main));
-        let mut button = |ui: &mut Ui, key: &str, label: &str, detail: String, action: Act, extra: f32| {
-            let hit = rect(x, r.y, cell + extra, r.h);
-            let icon = rect(x, r.y, cell, r.h).center(BATTERY_SLOT, r.h);
-            x = hit.right();
-            let spot = ui.spot(hit, label, 8., action);
-            spot.unit = Some(key.to_owned());
-            spot.alt = Act::Open(What::Menu(Menu::Bar));
-            spot.tip = Some(detail.clone());
-            spot.detail = detail;
-            icon
-        };
-        if b.show_network {
-            let name = if st.net.name.is_empty() { tr("Not connected").to_owned() } else { st.net.name.clone() };
-            let icon = button(ui, "network", tr("Network"), name, quick.clone(), 0.);
-            ui.p.icon(net_glyph(st), icon, 15., if st.net.online { c.text } else { c.dim });
-        }
-        if b.show_sound {
-            let icon = button(ui, "sound", tr("Sound"), speaker_tip(st), Act::Tool(crate::tools::Action::Audio), 0.);
-            let glyph = volume_glyph(st);
-            ui.p.icon(glyph, icon.offset(speaker_offset(glyph, 15.), 0.), 15., if st.sound.muted { c.dim } else { c.text });
-        }
-        if let Some(power) = battery {
-            let icon = button(ui, "battery", tr("Battery"), battery_tip(&power), quick, suffix);
-            battery_shape(ui, icon, &power);
-            if let Some(value) = charge {
-                let label = rect(icon.right() + 4., r.y, suffix - 4., r.h);
-                ui.text(&value, label, 12., 400, c.dim);
-            }
-        }
-    });
-}
-
 fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
     use crate::views::deck::Deck;
     use lunet_core::tools::Feature as F;
-    use lunet_core::tools::QUICK_STATUS;
     use crate::icon_order;
     let c=f.c;
     let b=&st.cfg.bar;
@@ -646,8 +635,8 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
         ("speech",st.cfg.tools.speech_button&&!st.private_mode()),
         ("mic",b.show_mic&&!st.in_use.microphone.is_empty()),
         ("camera",b.show_camera&&!st.in_use.camera.is_empty()),
-        ("bluetooth",b.show_bluetooth),(QUICK_STATUS,b.show_network || b.show_sound || battery.is_some()),
-        ("bell",b.show_bell),("language",!st.input_code.is_empty()),("clock",true)
+        ("bluetooth",b.show_bluetooth),("network",b.show_network),("sound",b.show_sound),
+        ("battery",battery.is_some()),("bell",b.show_bell),("language",!st.input_code.is_empty()),("clock",true)
     ] {
         if on && (status.is_some() || lane == Island::Status) { buttons.push((name.to_string(),None)); }
     }
@@ -689,7 +678,9 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
                     spot.unit=Some(key.clone());
                     spot.alt=Act::Open(What::Menu(Menu::Bar));
                     spot.tip=match key.as_str() {
+                        "sound"|"battery"=>Some(detail.clone()),
                         "speech"=>Some(format!("TinyASR · {detail}")),
+                        "network"=>Some(detail.clone()),
                         "language"|"mic"|"camera"|"bluetooth"|"bell"=>Some(label.to_owned()),
                         _=>None,
                     };
@@ -754,7 +745,25 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
                     f.add(18., |ui, r| crate::speech::wave(ui, r, speech, 1.));
                 });
             }
-            QUICK_STATUS => quick_status(f, st, cell),
+            "network" => {
+                let info = if st.net.name.is_empty() { tr("Not connected").to_owned() } else { st.net.name.clone() };
+                chunk(f, tr("Network"), info, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                    f.add(18., |ui, r| tray_network(ui, r));
+                });
+            }
+            "sound" => chunk(f, tr("Sound"), speaker_tip(st), Act::Tool(crate::tools::Action::Audio), &mut |f| {
+                f.add(18., |ui, r| tray_sound(ui, r));
+            }),
+            "battery"=>if let Some(power)=battery {
+                chunk(f,tr("Battery"),battery_tip(&power),Act::Toggle(What::Quick(Quick::Main)),&mut |f|{
+                        f.add(BATTERY_SLOT, |ui, r| battery_shape(ui, r, &power));
+                        if b.show_charge {
+                            f.gap(4.0);
+                            let value = lunet_core::i18n::percent(power.percent);
+                            f.sized(&value, &lunet_core::i18n::percent(100), 12.0, 400, c.dim);
+                        }
+                });
+            }
             "language"=>chunk(f,tr("Language"),st.input_code.clone(),Act::SwitchLayout,&mut |f|{
                 f.add(30.,|ui,r| {
                     let q=r.center(30.,19.);

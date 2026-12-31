@@ -307,6 +307,19 @@ impl<'a> Painter<'a> {
             Some(g)
         }
     }
+    /// A closed outline with the same rounded joins as the arc strokes.
+    pub fn outline(&self, points: &[[f32; 2]], width: f32, col: Color) {
+        let Some(([x, y], rest)) = points.split_first() else { return };
+        let shape = self.path(|sink| unsafe {
+            sink.BeginFigure(v2(*x, *y), D2D1_FIGURE_BEGIN_HOLLOW);
+            for &[x, y] in rest { sink.AddLine(v2(x, y)); }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        });
+        if let (Some(g), Some(b)) = (shape, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
+
     /// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.
     #[allow(clippy::too_many_arguments)]
     pub fn seek_arrow(&self, x: f32, y: f32, forward: bool, col: Color) {

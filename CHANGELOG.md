@@ -1,6 +1,12 @@
 # Lunet releases
 
-## 0.7.10
+## 0.7.11
+
+- Move the network, sound and battery icons independently again with **Ctrl + drag**. The permanent group background is gone. Hovering over one icon highlights only that icon.
+- Wi-Fi, Ethernet, sound and battery use equally spaced slots. Lowering the volume keeps the speaker in place.
+- Layouts saved in 0.7.10 automatically split the group into separate controls at its saved position. You can update from 0.7.9 or 0.7.10 in either edition.
+
+## 0.7.10 (withdrawn)
 
 - Wi-Fi or Ethernet, volume and battery share one tray control. Hovering or pressing any icon highlights the group. Each icon retains its own tooltip and actions.
 - The volume icon stays centered at low volume and when muted. Hiding an icon leaves no gap, and the battery percentage sits after the icons.

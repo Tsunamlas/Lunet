@@ -78,6 +78,11 @@ pub fn run(args: &[String]) -> Result<()> {
             w.day = val("sky") != Some("night");
         }
         if let Some(code)=val("keyboard"){st.input_code=code.to_ascii_uppercase();}
+        if has("ethernet") { st.net.wireless = false; }
+        if has("muted") { st.sound.muted = true; }
+        if let Some(volume) = val("volume").and_then(|s| s.parse::<u8>().ok()) {
+            st.sound.volume = volume.min(100) as f32 / 100.;
+        }
         if let Some(phase) = val("speech") { st.extra.speech.fixture(phase); }
         if has("still"){st.cfg.tools.enable(lunet_core::tools::Feature::Weather,false);}
         if let Some(hex) = val("codex-color").and_then(Color::parse) { st.cfg.ai.codex_color = hex.hex(); }
@@ -1147,11 +1152,9 @@ fn continuous_controls_keep_their_real_actions() {
         }
         st.cfg = cfg;
     }
-    // Every visibility combination shares a single plate, with no dead
-    // strips, phantom cells or extra space when the battery is hidden.
+    // Adjacent by default but always individually clickable and movable.
     {
         use crate::ui::Density;
-        use lunet_core::tools::quick_member;
         let saved = st.cfg.clone();
         st.cfg.bar.show_bell = true;
         st.cfg.bar.show_bluetooth = true;
@@ -1166,17 +1169,13 @@ fn continuous_controls_keep_their_real_actions() {
                 let dim = views::bar::size(&st, &gfx.shared, cx, Island::Status);
                 gfx.offscreen((dim.0 * scale).ceil() as u32, (dim.1 * scale).ceil() as u32, scale, |p| {
                     let row = view(p, &st, cx, &What::Island(Island::Status), p.area());
-                    let buttons: Vec<_> = row.spots.iter().filter(|s| s.unit.as_deref().is_some_and(quick_member)).collect();
+                    let buttons: Vec<_> = row.spots.iter().filter(|s| matches!(s.unit.as_deref(), Some("network" | "sound" | "battery"))).collect();
                     assert_eq!(buttons.len(), (mask & 7).count_ones() as usize);
-                    let group = crate::icon_order::quick_bounds(&row.spots);
-                    assert_eq!(group.is_none(), buttons.is_empty());
                     for (i, button) in buttons.iter().enumerate() {
-                        let plate = group.unwrap();
-                        assert_eq!(button.r.x, plate.x + cell * i as f32);
+                        assert_eq!(button.r.x, buttons[0].r.x + cell * i as f32);
                         let charge = button.unit.as_deref() == Some("battery") && st.cfg.bar.show_charge;
                         assert_eq!(button.r.w > cell, charge);
                         assert!(button.tip.is_some());
-                        assert_eq!(buttons.last().unwrap().r.right(), plate.right());
                         for x in [button.r.x + 0.1, button.r.right() - 0.1] {
                             let hit = row.spots.iter().rfind(|s| s.r.contains(x, button.r.cy())).unwrap();
                             assert_eq!(hit.unit, button.unit);
@@ -1233,7 +1232,11 @@ fn continuous_controls_keep_their_real_actions() {
                     assert_eq!(keys.iter().filter(|k| k.as_str() == key).count(), 1, "{keys:?}");
                 }
                 assert_eq!(keys.iter().any(|k| k == "pin:demo-pin"), tray_enabled);
-                if tray_enabled { assert_eq!(&keys[..3], ["network", "sound", "battery"]); }
+                if tray_enabled {
+                    let ordered: Vec<_> = keys.iter().map(String::as_str)
+                        .filter(|k| matches!(*k, "sound" | "pin:demo-pin" | "bell" | "network" | "clock" | "battery")).collect();
+                    assert_eq!(ordered, ["sound", "pin:demo-pin", "bell", "network", "clock", "battery"]);
+                }
             }
         }
         st.tray.pop();
