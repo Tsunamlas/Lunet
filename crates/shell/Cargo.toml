@@ -1,0 +1,30 @@
+[package]
+name = "lunet-shell"
+description = "A shell for Windows 11: a floating bar of glass islands and a pill that turns into whatever you need"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lunet"
+path = "src/main.rs"
+
+[dependencies]
+lunet-core.workspace = true
+lunet-motion.workspace = true
+lunet-compose.workspace = true
+lunet-platform.workspace = true
+serde_json.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true
+lzma-rust2 = { version = "0.27.0", optional = true, default-features = false, features = ["std", "xz"] }
+sha2 = { version = "0.11", optional = true }
+
+[build-dependencies]
+winresource = "0.1"
+
+[features]
+portable = ["lunet-platform/portable", "dep:lzma-rust2", "dep:sha2"]

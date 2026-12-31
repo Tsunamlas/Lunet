@@ -1,0 +1,27 @@
+[package]
+name = "lunet-platform"
+description = "Everything the shell asks of Windows, one module per feature"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+win-nightlight-lib = "=0.6.0"
+lunet-core.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+windows-collections.workspace = true
+
+serde_json.workspace = true
+serde.workspace = true
+wmi = { version = "=0.18.4", default-features = false }
+tinyasr = { path = "vendor/tinyasr" }
+flate2 = "1.1.11"
+
+[features]
+portable = []
+
+[build-dependencies]
+flate2 = "1.1.11"
