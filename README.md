@@ -1,9 +1,9 @@
-<p align="center"><a href="https://github.com/Tsunamlas/Lunet/releases/latest"><img src="docs/lunet/cover.jpg" width="100%" alt="Lunet. A Windows taskbar built in Rust."></a></p>
+<p align="center"><a href="https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4"><img src="docs/lunet/demo.webp" width="100%" alt="Lunet in action. Start folders, audio, local transcription, weather and Codex usage."></a></p>
 
 <p align="center">
-  <a href="https://github.com/Tsunamlas/Lunet/releases/latest"><strong>Download for Windows 11</strong></a> &nbsp; · &nbsp;
-  <a href="#why-lunet">Why Lunet?</a> &nbsp; · &nbsp;
-  <a href="https://github.com/Tsunamlas/Lunet/blob/media/lunet-074.mp4">Watch the 24-second demo</a> &nbsp; · &nbsp;
+  <a href="https://github.com/Tsunamlas/Lunet/releases/latest"><strong>Get Lunet for Windows 11</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4">Full video with sound</a> &nbsp; · &nbsp;
+  <a href="docs/FEATURES.md">Visual guide</a> &nbsp; · &nbsp;
   <a href="CHANGELOG.md">What's new</a>
 </p>
 
@@ -35,9 +35,26 @@ Lunet builds on [Smooth 0.6.0](https://github.com/fursonek/smooth/tree/f8599a83c
 | Media and audio | Switch the output with the wheel, manage a Discord call without bringing it forward, or place playback controls on either side. |
 | AI limits | Compare Codex and Claude Code activity, token totals and estimated spend separately, in your preferred currency. |
 
+[**Explore all 35 screenshots in the visual guide**](docs/FEATURES.md) · [Layouts](docs/FEATURES.md#layout) · [Voice](docs/FEATURES.md#voice) · [Screenshots](docs/FEATURES.md#screenshots) · [Audio](docs/FEATURES.md#audio) · [AI usage](docs/FEATURES.md#ai-usage) · [Laptop](docs/FEATURES.md#laptop)
+
 ## Built for everyday work
 
 ### A layout for each screen
+
+**Full-width taskbar**
+
+![One continuous taskbar with the player and status area](docs/lunet/desktop/full-width.png)
+
+**Floating groups**
+
+![The same controls split into independent groups](docs/lunet/desktop/floating-groups.png)
+
+<table>
+<tr>
+<td width="50%" valign="top"><a href="docs/lunet/desktop/start-folders.png"><img src="docs/lunet/desktop/start-folders.png" width="100%" alt="Open Start and inspect CPU usage"></a><br><strong>Open Start and inspect CPU usage</strong><br>Create folders and pin favorites. Open a system detail next to your apps to see what is using the processor.</td>
+<td width="50%" valign="top"><a href="docs/lunet/desktop/reserved-space.png"><img src="docs/lunet/desktop/reserved-space.png" width="100%" alt="Keep controls above the taskbar"></a><br><strong>Keep controls above the taskbar</strong><br>Reserve the lower edge for selected apps, such as a chat or video player with controls at the bottom.</td>
+</tr>
+</table>
 
 - **One bar or floating groups.** Use a continuous edge-to-edge bar or separate blocks. Set the size, opacity and visible widgets per monitor. With floating blocks, reserve space for selected apps when their bottom controls would be covered.
 - **Fine-grained placement.** Enable **Move widgets with Ctrl + drag**. Hold Ctrl while dragging one icon, or add Shift to move its entire group. Group apps by dropping one onto another. Enable additional rows and scroll through them.
@@ -54,6 +71,20 @@ Lunet builds on [Smooth 0.6.0](https://github.com/fursonek/smooth/tree/f8599a83c
 
 ### From speech and screenshots to editable text
 
+<table>
+<tr>
+<td width="50%" valign="top"><a href="docs/lunet/productivity/tinyasr-recording.png"><img src="docs/lunet/productivity/tinyasr-recording.png" width="100%" alt="Start dictation"></a><br><strong>Start dictation</strong><br>Watch the level while TinyASR listens. Download only the packs you choose.</td>
+<td width="50%" valign="top"><a href="docs/lunet/productivity/tinyasr-transcript.png"><img src="docs/lunet/productivity/tinyasr-transcript.png" width="100%" alt="Use the result"></a><br><strong>Use the result</strong><br>Review the text before pasting it into the active app.</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%" valign="top"><a href="docs/lunet/productivity/screenshot-ocr.png"><img src="docs/lunet/productivity/screenshot-ocr.png" width="100%" alt="Copy just the words you need"></a><br><strong>Copy just the words you need</strong><br>Select recognized words directly in a capture. Hold Ctrl to add another selection.</td>
+<td width="50%" valign="top"><a href="docs/lunet/productivity/screenshot-editor.png"><img src="docs/lunet/productivity/screenshot-editor.png" width="100%" alt="Mark up a copy"></a><br><strong>Mark up a copy</strong><br>Pick a color, draw, crop, highlight or cover private details.</td>
+</tr>
+</table>
+
 - **Local dictation with TinyASR.** Choose from 72 languages across 37 on-demand packs. Open the waveform by the clock, choose a language and download the model. Transcribe live speech or an audio file locally. Languages can share a pack.
 - **Screenshot tools.** Open a capture from clipboard history, recognize English or Ukrainian text, and select just the words you need. Crop, mark up, redact or join captures before sharing.
 - **Private by choice.** Streamer mode hides sensitive content in Lunet. Select the settings, folders, pinned apps and themes you want to move to another computer. Clipboard history is opt-in. Keep exports private because their contents are not encrypted.
@@ -66,11 +97,27 @@ Lunet builds on [Smooth 0.6.0](https://github.com/fursonek/smooth/tree/f8599a83c
 <td width="50%" valign="top"><img src="docs/lunet/player.png" alt="Media controls including ten-second jumps and a playback timeline" width="100%"><br><strong>Media controls</strong><br>Click the track to open the player. Double-click to switch to its app. Seek, jump ten seconds, or turn on the artwork gradient and audio effects.<br><br><strong>Discord voice</strong><br>Double-click the Discord widget or task button to mute and unmute. Open the widget to see call duration, toggle headphones and adjust volume. Discord must expose its voice controls to Windows.</td></tr>
 </table>
 
+<table>
+<tr>
+<td width="50%" valign="top"><a href="docs/lunet/controls/discord.png"><img src="docs/lunet/controls/discord.png" width="100%" alt="Keep Discord in the background"></a><br><strong>Keep Discord in the background</strong><br>Check call duration, mute and deafen without leaving the current window.</td>
+<td width="50%" valign="top"><a href="docs/lunet/controls/volume-mixer.png"><img src="docs/lunet/controls/volume-mixer.png" width="100%" alt="Keep a call audible"></a><br><strong>Keep a call audible</strong><br>Turn down one app without changing the master volume.</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%" valign="top"><a href="docs/lunet/productivity/codex-codeburn.png"><img src="docs/lunet/productivity/codex-codeburn.png" width="100%" alt="Follow Codex spending"></a><br><strong>Follow Codex spending</strong><br>Check available quota, recent activity and estimated cost together.</td>
+<td width="50%" valign="top"><a href="docs/lunet/controls/battery-saver.png"><img src="docs/lunet/controls/battery-saver.png" width="100%" alt="Set up for battery power"></a><br><strong>Set up for battery power</strong><br>See the time estimate and switch energy saving on from the tray.</td>
+</tr>
+</table>
+
 - **Native tray actions.** Click, double-click, right-click or scroll on a tray icon. The owning app determines what those actions do. Shift + right-click manages pins.
 - **Download centre.** Follow transfer progress from apps that report it to Windows. Hide progress for specific programs.
 - **AI usage.** The Codex ring shows remaining quota and whether the desktop client is running. Inspect activity, token counts, estimated spend and forecasts. CodeBurn estimates are for planning and may differ from billed amounts.
 - **Laptops and games.** Use a battery profile with its own refresh interval, size, widgets and effects. Reduce background work in games. Hardware monitor readings depend on which sensors and providers are available.
 - **Recovery and diagnostics.** Keep a verified previous version for rollback. If the bar stalls, enable diagnostics in **About**, reproduce the issue, then export a report. Check it for private information before posting.
+
+Screenshots use demonstration data. For larger images, device requirements and step-by-step guidance, open the [visual guide](docs/FEATURES.md).
 
 ## Quick reference
 
