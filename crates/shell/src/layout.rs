@@ -99,9 +99,16 @@ pub fn with_peek(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, 
     ctx.codex_shortcut = order.contains(&Island::Ai) && bar::codex_shortcut(st);
     let mut n = st.tasks_on(ctx.monitor, ctx.codex_shortcut).len();
     let mut items: Vec<Item<Island>> = Vec::with_capacity(order.len());
+    // Pins and system controls share one ordered list. The split between
+    // their input surfaces is an implementation detail on a continuous bar.
+    let tray_seam = |items: &[Item<Island>]| {
+        if !wide || matches!(grown, Some((Island::Status | Island::Tray, _))) { return None; }
+        items.windows(2).position(|p| matches!((p[0].kind, p[1].kind),
+            (Island::Status, Island::Tray) | (Island::Tray, Island::Status)))
+    };
     let available = |items: &[Item<Island>]| {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
-        ctx.w.floor() - MARGIN * 2.0 - others
+        ctx.w.floor() - MARGIN * 2.0 - others + if tray_seam(items).is_some() { gap } else { 0. }
     };
     let base = |ctx| 10.0 + bar::slot(ctx);
     for &density in steps {
@@ -155,6 +162,14 @@ pub fn with_peek(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, 
         Placed { kind: i.kind, x: (ctx.w - MARGIN - i.w).floor(), w: i.w }
     });
     let width = corner.map_or(ctx.w, |c| c.x + MARGIN - gap);
+    // Fit the pair as one unit, including when the player grows. Restore
+    // both hit surfaces below so Ctrl-drag and Shift-drag stay independent.
+    let joined = tray_seam(&items).map(|at| {
+        let second = items.remove(at + 1);
+        let first = items[at];
+        items[at].w += second.w;
+        (first, second)
+    });
     // Both modes use the same configured sides and the same apps anchor.
     let mut placed = edge_row(&items, ctx.w, gap, width);
     if let Some((i, s)) = grown {
@@ -166,6 +181,13 @@ pub fn with_peek(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, 
             Ordering::Greater => 0.0,
         };
         placed = grow(&placed, i, s.0.min((width - 2.0 * MARGIN).max(1.0)), hold, width, GAP, MARGIN);
+    }
+    if let Some((first, second)) = joined {
+        if let Some(at) = placed.iter().position(|p| p.kind == first.kind) {
+            placed[at].w = first.w;
+            let x = placed[at].x + first.w;
+            placed.insert(at + 1, Placed { kind: second.kind, x, w: second.w });
+        }
     }
     placed.extend(corner);
     let bottom = st.cfg.bar.edge == Edge::Bottom;

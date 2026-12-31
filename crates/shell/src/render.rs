@@ -1025,6 +1025,48 @@ fn render_weather_motion_reference() {
 }
 
 #[test]
+#[ignore = "saves the two surface and hourly forecast regression fixtures"]
+fn render_tray_and_hour_rollover() {
+    unsafe { RoInitialize(RO_INIT_SINGLETHREADED).unwrap() };
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+    };
+    let dir = std::path::PathBuf::from(std::env::var_os("LUNET_TRAY_QA").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    lunet_core::i18n::set_language("uk");
+    let gfx = Gfx::new().unwrap();
+    gfx.shared.set_locale(lunet_core::i18n::tag());
+    let mut st = demo(true, None, None);
+    st.now = st.day.at(21 * 60 + 13);
+    st.code = None;
+    let weather = st.weather.as_mut().unwrap();
+    assert!(weather.advance(st.now, st.now));
+    assert_eq!(weather.hours[0].0, st.day.at(21 * 60));
+    st.cfg.bar.continuous = true;
+    st.cfg.bar.obsidian = true;
+    st.cfg.bar.show_charge = false;
+    st.cfg.bar.show_bell = false;
+    st.cfg.bar.show_bluetooth = false;
+    st.cfg.general.show_date = false;
+    st.cfg.bar.order = vec![Island::Apps, Island::Status, Island::Tray, Island::ShowDesktop];
+    st.input_code = "UK".into();
+    st.sound.volume = 0.24;
+    for key in ["one", "two"] {
+        let mut pin = os::tray::Icon::default();
+        pin.pin_key = key.into();
+        pin.tip = key.into();
+        pin.image = Some(std::sync::Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }));
+        st.tray.push(pin);
+        st.cfg.bar.tray_pins.push(key.into());
+    }
+    st.cfg.tools.icon_order = ["pin:one", "pin:two", "weather", "language", "network", "sound", "battery", "clock"].map(str::to_owned).into();
+    for (name, views) in [("bar", vec![]), ("weather", vec![What::Weather])] {
+        let (w, h, bgra) = paint(&gfx, &st, &views, 2., None).unwrap();
+        os::image::save_png(&dir.join(format!("{name}.png")), &Pixels { w, h, bgra }).unwrap();
+    }
+}
+
+#[test]
 fn continuous_controls_keep_their_real_actions() {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED).unwrap() };
     let _queue = unsafe {
@@ -1239,7 +1281,58 @@ fn continuous_controls_keep_their_real_actions() {
                 }
             }
         }
-        st.tray.pop();
+        // Reordering pins can put sound and battery on opposite surfaces.
+        // Compare screen coordinates, not local coordinates within a surface.
+        let input = std::mem::replace(&mut st.input_code, "UK".into());
+        let weather = st.weather.take();
+        let mut second = os::tray::Icon::default();
+        second.pin_key = "other-pin".into();
+        second.image = st.tray[index].image.clone();
+        second.tip = "Second".into();
+        st.tray.push(second);
+        st.cfg.bar.tray_pins.push("other-pin".into());
+        st.cfg.bar.show_charge = false;
+        st.cfg.bar.show_bell = false;
+        st.cfg.bar.show_bluetooth = false;
+        st.cfg.general.show_date = false;
+        st.cfg.bar.continuous = true;
+        st.cfg.bar.obsidian = true;
+        st.cfg.tools.speech_button = false;
+        for reverse in [true, false] {
+            let (first, last) = if reverse { (Island::Status, Island::Tray) } else { (Island::Tray, Island::Status) };
+            st.cfg.bar.order = vec![Island::Pill, Island::Apps, first, last];
+            st.cfg.tools.icon_order = if reverse {
+                ["pin:demo-pin", "pin:other-pin", "language", "network", "sound", "battery", "clock"]
+            } else {
+                ["network", "sound", "battery", "language", "pin:other-pin", "pin:demo-pin", "clock"]
+            }.map(str::to_owned).into();
+            for (spacing, scale) in [(lunet_core::config::AppSpacing::Roomy, 1.4), (lunet_core::config::AppSpacing::Compact, 1.25)] {
+                st.cfg.bar.app_spacing = spacing;
+                for grown in [None, Some((Island::Pill, (320., 280.)))] {
+                    let mut cx = ctx;
+                    let placed = layout::islands(&st, &gfx.shared, &mut cx, grown);
+                    let mut buttons = vec![];
+                    for lane in [first, last] {
+                        let bounds = placed.iter().find(|(i, _)| *i == lane).unwrap_or_else(|| panic!("missing {lane:?} in {placed:?}")).1;
+                        gfx.offscreen((bounds.w * scale).ceil() as u32, (bounds.h * scale).ceil() as u32, scale, |p| {
+                            let row = view(p, &st, cx, &What::Island(lane), p.area());
+                            for s in row.spots.iter().filter(|s| matches!(s.unit.as_deref(), Some("network" | "sound" | "battery"))) {
+                                buttons.push((lane, bounds.x + s.r.cx()));
+                            }
+                        }).unwrap();
+                    }
+                    assert_eq!(buttons.len(), 3);
+                    assert_eq!((buttons[1].0, buttons[2].0), (first, last), "{buttons:?}");
+                    let step = if cx.density.compact() { 26. } else { 30. };
+                    for pair in buttons.windows(2) {
+                        assert_eq!(pair[1].1 - pair[0].1, step, "{buttons:?}");
+                    }
+                }
+            }
+        }
+        st.input_code = input;
+        st.weather = weather;
+        st.tray.truncate(index);
         st.cfg = restored;
     }
     {
@@ -1976,13 +2069,14 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
     st.weather = Some(Weather {
+        utc_offset: None,
         temp: 17.0,
         feels: 15.4,
         wind: 14.0,
         humidity: 62.0,
         sky: Sky::Partly,
         day: true,
-        hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
+        hours: (0..24).map(|i| (day.at((16 + i) * 60), 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
     });
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };

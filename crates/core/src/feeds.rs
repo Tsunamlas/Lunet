@@ -57,10 +57,27 @@ pub struct Weather {
     pub humidity: f32,
     pub sky: Sky,
     pub day: bool,
-    /// Local hour, temperature, sky, chance of rain.
-    pub hours: Vec<(u8, f32, Sky, f32)>,
+    /// Offset of the forecast town, independent of the computer's time zone.
+    pub utc_offset: Option<i64>,
+    /// Local seconds (including the date), temperature, sky, chance of rain.
+    pub hours: Vec<(i64, f32, Sky, f32)>,
     /// Date, low, high, sky.
     pub days: Vec<(Date, f32, f32, Sky)>,
+}
+
+impl Weather {
+    /// Roll the cached forecast forward even while offline or before a new
+    /// response arrives. Discard whole dated slots, never just their labels.
+    pub fn advance(&mut self, utc: i64, local: i64) -> bool {
+        let now = self.utc_offset.map_or(local, |offset| utc + offset);
+        let hour = now.div_euclid(3600);
+        let today = Date::of(now);
+        let hours = self.hours.partition_point(|h| h.0.div_euclid(3600) < hour);
+        let days = self.days.partition_point(|d| d.0 < today);
+        self.hours.drain(..hours);
+        self.days.drain(..days);
+        hours != 0 || days != 0
+    }
 }
 
 pub fn weather(json: &str) -> Option<Weather> {
@@ -74,8 +91,12 @@ pub fn weather(json: &str) -> Option<Weather> {
         .iter()
         .enumerate()
         .filter(|(_, t)| t.as_str().is_some_and(|t| t >= now.get(..13).unwrap_or(now)))
-        .take(24)
-        .filter_map(|(i, t)| Some((t.as_str()?.get(11..13)?.parse().ok()?, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]))))
+        .filter_map(|(i, t)| {
+            let t = t.as_str()?;
+            let hour = t.get(11..13)?.parse::<u8>().ok().filter(|&n| n < 24)?;
+            let time = Date::parse(t)?.at(i64::from(hour) * 60);
+            Some((time, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i])))
+        })
         .collect();
     let d = &v["daily"];
     let days = d["time"]
@@ -91,6 +112,7 @@ pub fn weather(json: &str) -> Option<Weather> {
         humidity: f(&c["relative_humidity_2m"]),
         sky: sky(c["weather_code"].as_i64()?),
         day: c["is_day"].as_i64() != Some(0),
+        utc_offset: v["utc_offset_seconds"].as_i64().filter(|s| s.abs_diff(0) <= 14 * 3600),
         hours,
         days,
     })
@@ -155,8 +177,26 @@ mod tests {
           "daily":{"time":["2026-12-24"],"temperature_2m_min":[1],"temperature_2m_max":[7],"weather_code":[95]}}"#,
         )
         .unwrap();
-        assert_eq!((w.sky, w.hours.len(), w.hours[0].0, w.days[0].3), (Sky::Rain, 2, 11, Sky::Storm));
+        assert_eq!((w.sky, w.hours.len(), w.hours[0].0, w.days[0].3), (Sky::Rain, 2, Date::new(2026, 12, 24).at(660), Sky::Storm));
         assert!(weather("{}").is_none());
+    }
+    #[test]
+    fn cached_forecast_tracks_town_hour_and_midnight() {
+        let mut w = weather(r#"{"utc_offset_seconds":7200,"current":{"time":"2026-12-31T20:45","weather_code":3},
+            "hourly":{"time":["2026-12-31T20:00","2026-12-31T21:00","2026-12-31T22:00","2026-12-31T23:00","2027-01-01T00:00"],"temperature_2m":[3,2,1,0,-1],"weather_code":[3,61,3,3,71]},
+            "daily":{"time":["2026-12-31","2027-01-01"],"weather_code":[3,71]}}"#).unwrap();
+        let d = Date::new(2026, 12, 31);
+        let pc = d.at(10 * 60);
+        assert!(!w.advance(d.at(19 * 60) - 1, pc));
+        assert!(w.advance(d.at(19 * 60), pc));
+        assert!(!w.advance(d.at(19 * 60 + 13), pc));
+        assert_eq!(w.hours[0], (d.at(21 * 60), 2., Sky::Rain, 0.));
+        assert_eq!(w.hours.iter().step_by(2).nth(1).unwrap().0, d.at(23 * 60));
+        assert!(w.advance(d.at(22 * 60), pc));
+        assert_eq!(w.days[0].0, d.add(1));
+        assert_eq!(w.hours[0], (d.add(1).at(0), -1., Sky::Snow, 0.));
+        assert!(w.advance(d.add(1).at(22 * 60), pc));
+        assert!(w.hours.is_empty() && w.days.is_empty());
     }
     #[test]
     fn reads_contributions() {

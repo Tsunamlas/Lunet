@@ -660,8 +660,20 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
     let pin_count = buttons.iter().filter(|(_, pin)| pin.is_some()).count();
     let split = if reverse { buttons.len() - pin_count } else { pin_count };
     let selected = if detached { &buttons[..] } else if (lane == Island::Tray) ^ reverse { &buttons[..split] } else { &buttons[split..] };
-    if selected.is_empty() && !(lane == Island::Tray && visible < pins.len()) { return; }
-    if (lane == Island::Tray || detached) && !ghost { f.gap(if b.continuous { 1. } else { 5. }); }
+    if selected.is_empty() && lane != Island::Status && !(lane == Island::Tray && visible < pins.len()) { return; }
+    // A reordered system icon can land in either surface. Keep the
+    // separator and the outside margins on the ends of the full row.
+    let joined = b.continuous && !detached && pin_count > 0 && status.zip(tray).is_some_and(|(a, z)| {
+        b.order[a.min(z) + 1..a.max(z)].iter().all(|i| *i == Island::ShowDesktop || hidden.contains(i))
+    });
+    let leading = lane == if joined && !reverse { Island::Tray } else { Island::Status };
+    let trailing = lane == if joined && reverse { Island::Tray } else { Island::Status };
+    if !ghost && (!joined || leading) {
+        if leading && b.continuous && st.obsidian() {
+            f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 25.0), 0.0, Color::WHITE.alpha(0.18)));
+        }
+        f.gap(if b.continuous { 1. } else { 5. });
+    }
     let slide=drag.map(|d|&d.slide).or_else(||st.extra.settling.as_ref().filter(|s|s.monitor==ctx.monitor));
     for (key,pin) in selected {
         let from=f.x;
@@ -833,14 +845,16 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
             f.x-=dx;
         }
     }
-    if detached && !ghost { f.gap(if b.continuous { 1. } else { 5. }); }
-    if lane==Island::Tray {
-    if visible < pins.len() {
+    if lane == Island::Tray && visible < pins.len() {
         f.add(36.0, |ui, r| {
             ui.center(&format!("+{}", pins.len() - visible), r, 12.0, 600, ui.c.dim);
             ui.spot(r, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
         });
     }
+    if lane == Island::Status { status_notice(f, st, ctx); }
+    if trailing {
+        f.gap(6.0);
+    } else if !joined && !ghost {
         f.gap(if b.continuous { 1. } else { 5. });
     }
 }
@@ -1009,18 +1023,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
-        Island::Tray | Island::Controls(_) => return status_buttons(f, st, ctx, i),
+        Island::Tray | Island::Status | Island::Controls(_) => return status_buttons(f, st, ctx, i),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
-        Island::Status => {
-            if st.cfg.bar.continuous && st.obsidian() {
-                f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 25.0), 0.0, Color::WHITE.alpha(0.18)));
-            }
-            f.gap(if st.cfg.bar.continuous { 1. } else { 5. });
-            status_buttons(f,st,ctx,Island::Status);
-            status_notice(f, st, ctx);
-            f.gap(6.0);
-            return;
-        }
         _ => {}
     }
     f.gap(10.0);

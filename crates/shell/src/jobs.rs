@@ -63,7 +63,7 @@ pub enum Msg {
     Pins(Vec<lunet_core::tasks::Shortcut>),
     Name(String, String),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
+    Weather(Town, Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
@@ -607,7 +607,8 @@ pub fn weather(link: &Link, t: &Town) {
         t.lat, t.lon
     );
     let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    let town = t.clone();
+    thread("weather", move || link.send(Msg::Weather(town, os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.

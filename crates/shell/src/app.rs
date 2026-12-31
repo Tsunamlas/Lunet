@@ -752,6 +752,10 @@ impl App {
                 }
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
+                let local = self.st.now;
+                if self.st.weather.as_mut().is_some_and(|w| w.advance(util::now(), local)) {
+                    self.dirty |= topic::WEATHER;
+                }
                 self.power();
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -981,7 +985,10 @@ impl App {
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t);
-                    self.after(Tick::Weather, 30 * 60_000);
+                    // Fetch on quarter hours, including every hour change.
+                    // Keep a minute between requests when starting just before one.
+                    let next = 900 - util::now().rem_euclid(900);
+                    self.after(Tick::Weather, next.max(60) as u64 * 1000 + 1000);
                 }
             }
             Tick::Calendars => {
@@ -1546,14 +1553,19 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
-                Some(w) => {
-                    st.weather = Some(w);
-                    self.dirty |= topic::WEATHER;
+            Msg::Weather(town, weather) => {
+                // A slow response for a previously selected town must not replace the new one.
+                if st.cfg.weather.town.as_ref() == Some(&town) {
+                    if let Some(mut w) = weather {
+                        let utc = util::now();
+                        w.advance(utc, util::to_local(utc));
+                        st.weather = Some(w);
+                        self.dirty |= topic::WEATHER;
+                    } else {
+                        self.after(Tick::Weather, 60_000);
+                    }
                 }
-                // Perhaps there is no network yet.
-                None => self.later(Tick::Weather, 60_000),
-            },
+            }
             Msg::Towns(v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
