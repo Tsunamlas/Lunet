@@ -1147,6 +1147,46 @@ fn continuous_controls_keep_their_real_actions() {
         }
         st.cfg = cfg;
     }
+    // Every visibility combination shares a single plate, with no dead
+    // strips, phantom cells or extra space when the battery is hidden.
+    {
+        use crate::ui::Density;
+        use lunet_core::tools::quick_member;
+        let saved = st.cfg.clone();
+        st.cfg.bar.show_bell = true;
+        st.cfg.bar.show_bluetooth = true;
+        for (density, scale) in [(Density::Regular, 1.), (Density::Close, 1.25), (Density::Compact, 1.5), (Density::Minimal, 2.)] {
+            let cx = Ctx { density, ..ctx };
+            let cell = if density.compact() { 26. } else { 30. };
+            for mask in 0u8..16 {
+                st.cfg.bar.show_network = mask & 1 != 0;
+                st.cfg.bar.show_sound = mask & 2 != 0;
+                st.cfg.bar.show_battery = mask & 4 != 0;
+                st.cfg.bar.show_charge = mask & 8 != 0;
+                let dim = views::bar::size(&st, &gfx.shared, cx, Island::Status);
+                gfx.offscreen((dim.0 * scale).ceil() as u32, (dim.1 * scale).ceil() as u32, scale, |p| {
+                    let row = view(p, &st, cx, &What::Island(Island::Status), p.area());
+                    let buttons: Vec<_> = row.spots.iter().filter(|s| s.unit.as_deref().is_some_and(quick_member)).collect();
+                    assert_eq!(buttons.len(), (mask & 7).count_ones() as usize);
+                    let group = crate::icon_order::quick_bounds(&row.spots);
+                    assert_eq!(group.is_none(), buttons.is_empty());
+                    for (i, button) in buttons.iter().enumerate() {
+                        let plate = group.unwrap();
+                        assert_eq!(button.r.x, plate.x + cell * i as f32);
+                        let charge = button.unit.as_deref() == Some("battery") && st.cfg.bar.show_charge;
+                        assert_eq!(button.r.w > cell, charge);
+                        assert!(button.tip.is_some());
+                        assert_eq!(buttons.last().unwrap().r.right(), plate.right());
+                        for x in [button.r.x + 0.1, button.r.right() - 0.1] {
+                            let hit = row.spots.iter().rfind(|s| s.r.contains(x, button.r.cy())).unwrap();
+                            assert_eq!(hit.unit, button.unit);
+                        }
+                    }
+                }).unwrap();
+            }
+        }
+        st.cfg = saved;
+    }
     // Swapping a system control and a pin must preserve both hit actions.
     {
         let restored = st.cfg.clone();
@@ -1159,7 +1199,10 @@ fn continuous_controls_keep_their_real_actions() {
         st.cfg.bar.tray_pins = vec!["demo-pin".into()];
         st.cfg.bar.show_sound = true;
         st.cfg.bar.show_network = true;
-        st.cfg.tools.icon_order = ["sound", "network", "pin:demo-pin", "clock"].map(str::to_owned).into();
+        st.cfg.bar.show_bell = true;
+        st.cfg.bar.show_battery = true;
+        st.cfg.tools.icon_order = ["sound", "pin:demo-pin", "bell", "network", "clock", "battery"].map(str::to_owned).into();
+        st.cfg.tools.repair();
         for continuous in [false, true] {
             st.cfg.bar.continuous = continuous;
             for tray_enabled in [true, false] {
@@ -1190,7 +1233,7 @@ fn continuous_controls_keep_their_real_actions() {
                     assert_eq!(keys.iter().filter(|k| k.as_str() == key).count(), 1, "{keys:?}");
                 }
                 assert_eq!(keys.iter().any(|k| k == "pin:demo-pin"), tray_enabled);
-                if tray_enabled { assert_eq!(keys[0], "sound"); }
+                if tray_enabled { assert_eq!(&keys[..3], ["network", "sound", "battery"]); }
             }
         }
         st.tray.pop();

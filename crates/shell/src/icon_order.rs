@@ -5,7 +5,18 @@ use lunet_core::{
     config::Island,
     layout::{drop_index, move_item},
 };
+use lunet_core::tools::{quick_member, QUICK_STATUS};
 use std::collections::BTreeMap;
+
+/// The three hit targets belong to one visual, including during Ctrl-drag.
+pub fn quick_bounds(spots: &[crate::ui::Spot]) -> Option<lunet_core::Rect> {
+    spots.iter().filter(|s| s.unit.as_deref().is_some_and(quick_member)).map(|s| s.r).reduce(|mut a, b| {
+        let end = a.right().max(b.right());
+        a.x = a.x.min(b.x);
+        a.w = end - a.x;
+        a
+    })
+}
 
 pub const START: &str = "start:";
 pub const SETTINGS: &str = "lunet:settings";
@@ -157,6 +168,7 @@ impl Drag {
 impl App {
     pub(crate) fn begin_icon(&mut self, n: usize, island: Island, key: String, x: f32) {
         let apps = island == Island::Apps;
+        let key = if !apps && quick_member(&key) { QUICK_STATUS.to_owned() } else { key };
         let screen = &self.screens[n];
         let mut slots = Vec::new();let mut width=0.;
         let mut bounds = Vec::new();
@@ -167,8 +179,15 @@ impl App {
             if if apps { *i != Island::Apps } else { !matches!(i, Island::Tray | Island::Status | Island::Controls(_)) || *i == GHOST } {
                 continue;
             }
+            if !apps {
+                if let Some(r) = quick_bounds(&bar.page.out.spots) {
+                    if key == QUICK_STATUS { width = r.w; }
+                    slots.push((QUICK_STATUS.to_owned(), bar.rect.x + r.cx()));
+                }
+            }
             for p in &bar.page.out.spots {
                 if let Some(id) = p.unit.as_ref().or_else(|| apps.then_some(p.drag.as_ref()).flatten()) {
+                    if !apps && quick_member(id) { continue; }
                     if id==&key {width=p.r.w;} slots.push((id.clone(), bar.rect.x + p.r.cx()));
                 }
             }
@@ -234,7 +253,12 @@ impl App {
                 if let Some((lane,x))=d.local_x {
                     if let Some(b)=self.screen(d.monitor).and_then(|s|s.surface(Slot::Bar(lane))){
                         let goal=d.centres[d.to]+if d.to==d.from {0.}else{
-                            let target=b.page.out.spots.iter().find(|p|p.unit.as_ref()==Some(&d.initial[d.to])).map_or(d.width,|p|p.r.w);
+                            let spots = &b.page.out.spots;
+                            let target = if d.initial[d.to] == QUICK_STATUS {
+                                quick_bounds(spots).map_or(d.width, |r| r.w)
+                            } else {
+                                spots.iter().find(|p|p.unit.as_ref()==Some(&d.initial[d.to])).map_or(d.width,|p|p.r.w)
+                            };
                             (target-d.width)*if d.to>d.from{0.5}else{-0.5}
                         };
                         slide.offsets.insert(d.id.clone(),(x+b.rect.x-goal).clamp(-d.width,d.width));

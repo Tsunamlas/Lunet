@@ -745,6 +745,17 @@ impl Page {
         }
     }
 
+    fn feedback_bounds(&self, p: Place, s: &Spot) -> Rect {
+        if !matches!(p, Place::Chrome(_)) || (s.unit.is_none() && s.drag.is_none()) {
+            return s.r;
+        }
+        let bounds = if s.unit.as_deref().is_some_and(lunet_core::tools::quick_member) {
+            crate::icon_order::quick_bounds(&self.out.spots).unwrap_or(s.r)
+        } else { s.r };
+        // Hit rectangles meet exactly. Only the visible feedback is inset.
+        bounds.inset(1.5, 4.)
+    }
+
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
         let k = cx.scale;
@@ -757,7 +768,7 @@ impl Page {
             f.squeeze(by, on)?;
         }
         let time = cx.motion.bloom();
-        let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.r, s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
+        let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((self.feedback_bounds(p, s), s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
         let c = cx.st.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
@@ -847,24 +858,7 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
-        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, {
-            let mut r=s.r;
-            let quick=|x:&Spot|matches!(x.unit.as_deref(),Some("network"|"sound"|"battery"|"bluetooth"|"mic"|"camera"|"bell"));
-            if matches!(p,Place::Chrome(_)) && quick(s) {
-                for _ in 0..7 {
-                    for x in self.out.spots.iter().filter(|x|quick(x)) {
-                        if x.r.x<=r.right()+2. && x.r.right()>=r.x-2. {
-                            let right=r.right().max(x.r.right()); r.x=r.x.min(x.r.x); r.w=right-r.x;
-                        }
-                    }
-                }
-            }
-            // Hit rectangles meet exactly. Only the visible feedback is inset.
-            if s.unit.is_some() || s.drag.is_some() && matches!(p, Place::Chrome(_)) {
-                r = r.inset(1.5, 4.);
-            }
-            r
-        }, s.glow?))));
+        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, self.feedback_bounds(p, s), s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {

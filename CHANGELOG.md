@@ -1,5 +1,12 @@
 # Lunet releases
 
+## 0.7.10
+
+- Wi-Fi or Ethernet, volume and battery share one tray control. Hovering or pressing any icon highlights the group. Each icon retains its own tooltip and actions.
+- The volume icon stays centered at low volume and when muted. Hiding an icon leaves no gap, and the battery percentage sits after the icons.
+- Ctrl-drag moves the group together. Older layouts use the first saved position of the three icons. Pinned apps and the notification bell stay outside the group.
+- Added an optional Authenticode signing script for maintainers. The 0.7.10 binaries are unsigned. Lunet still checks the signed update manifest for each edition.
+
 ## 0.7.9
 
 - Desktop and portable editions check GitHub Releases. The updater validates the signed manifest, downloads the matching tagged EXE, checks its length and SHA-256, and verifies the version before replacement.

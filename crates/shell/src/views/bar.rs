@@ -559,9 +559,64 @@ fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
 
+// Fluent reserves the space for all three sound waves even at zero volume.
+// Centre the visible speaker in its cell without moving the hit target.
+fn speaker_offset(glyph: char, size: f32) -> f32 {
+    if glyph == g::MUTE { return size / 32.; }
+    let waves = g::VOLUME.iter().position(|&v| v == glyph).unwrap_or(3);
+    size * (3 - waves) as f32 * 3. / 32.
+}
+
+fn quick_status(f: &mut Flow, st: &State, cell: f32) {
+    let b = &st.cfg.bar;
+    let battery = st.battery.filter(|_| b.show_battery);
+    let count = usize::from(b.show_network) + usize::from(b.show_sound) + usize::from(battery.is_some());
+    let charge = battery.filter(|_| b.show_charge).map(|v| lunet_core::i18n::percent(v.percent));
+    let suffix = if let Some(value) = &charge {
+        let measure = |s| f.sh.measure(s, 12., 400, None).0;
+        4. + measure(&lunet_core::i18n::percent(100)).max(measure(value)).ceil() + 1.
+    } else { 0. };
+    f.add(cell * count as f32 + suffix, |ui, r| {
+        let c = ui.c;
+        ui.p.fill(r.inset(1.5, 4.), 8., c.text.alpha(0.055));
+        let mut x = r.x;
+        let quick = Act::Toggle(What::Quick(Quick::Main));
+        let mut button = |ui: &mut Ui, key: &str, label: &str, detail: String, action: Act, extra: f32| {
+            let hit = rect(x, r.y, cell + extra, r.h);
+            let icon = rect(x, r.y, cell, r.h).center(BATTERY_SLOT, r.h);
+            x = hit.right();
+            let spot = ui.spot(hit, label, 8., action);
+            spot.unit = Some(key.to_owned());
+            spot.alt = Act::Open(What::Menu(Menu::Bar));
+            spot.tip = Some(detail.clone());
+            spot.detail = detail;
+            icon
+        };
+        if b.show_network {
+            let name = if st.net.name.is_empty() { tr("Not connected").to_owned() } else { st.net.name.clone() };
+            let icon = button(ui, "network", tr("Network"), name, quick.clone(), 0.);
+            ui.p.icon(net_glyph(st), icon, 15., if st.net.online { c.text } else { c.dim });
+        }
+        if b.show_sound {
+            let icon = button(ui, "sound", tr("Sound"), speaker_tip(st), Act::Tool(crate::tools::Action::Audio), 0.);
+            let glyph = volume_glyph(st);
+            ui.p.icon(glyph, icon.offset(speaker_offset(glyph, 15.), 0.), 15., if st.sound.muted { c.dim } else { c.text });
+        }
+        if let Some(power) = battery {
+            let icon = button(ui, "battery", tr("Battery"), battery_tip(&power), quick, suffix);
+            battery_shape(ui, icon, &power);
+            if let Some(value) = charge {
+                let label = rect(icon.right() + 4., r.y, suffix - 4., r.h);
+                ui.text(&value, label, 12., 400, c.dim);
+            }
+        }
+    });
+}
+
 fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
     use crate::views::deck::Deck;
     use lunet_core::tools::Feature as F;
+    use lunet_core::tools::QUICK_STATUS;
     use crate::icon_order;
     let c=f.c;
     let b=&st.cfg.bar;
@@ -591,8 +646,8 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
         ("speech",st.cfg.tools.speech_button&&!st.private_mode()),
         ("mic",b.show_mic&&!st.in_use.microphone.is_empty()),
         ("camera",b.show_camera&&!st.in_use.camera.is_empty()),
-        ("bluetooth",b.show_bluetooth),("network",b.show_network),("sound",b.show_sound),("bell",b.show_bell),
-        ("battery",battery.is_some()),("language",!st.input_code.is_empty()),("clock",true)
+        ("bluetooth",b.show_bluetooth),(QUICK_STATUS,b.show_network || b.show_sound || battery.is_some()),
+        ("bell",b.show_bell),("language",!st.input_code.is_empty()),("clock",true)
     ] {
         if on && (status.is_some() || lane == Island::Status) { buttons.push((name.to_string(),None)); }
     }
@@ -634,9 +689,7 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
                     spot.unit=Some(key.clone());
                     spot.alt=Act::Open(What::Menu(Menu::Bar));
                     spot.tip=match key.as_str() {
-                        "sound"|"battery"=>Some(detail.clone()),
                         "speech"=>Some(format!("TinyASR · {detail}")),
-                        "network"=>Some(detail.clone()),
                         "language"|"mic"|"camera"|"bluetooth"|"bell"=>Some(label.to_owned()),
                         _=>None,
                     };
@@ -701,16 +754,7 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
                     f.add(18., |ui, r| crate::speech::wave(ui, r, speech, 1.));
                 });
             }
-            "battery"=>if let Some(power)=battery {
-                chunk(f,tr("Battery"),battery_tip(&power),Act::Toggle(What::Quick(Quick::Main)),&mut |f|{
-                        f.add(BATTERY_SLOT, |ui, r| battery_shape(ui, r, &power));
-                        if b.show_charge {
-                            f.gap(4.0);
-                            let value = lunet_core::i18n::percent(power.percent);
-                            f.sized(&value, "100%", 12.0, 400, c.dim);
-                        }
-                });
-            }
+            QUICK_STATUS => quick_status(f, st, cell),
             "language"=>chunk(f,tr("Language"),st.input_code.clone(),Act::SwitchLayout,&mut |f|{
                 f.add(30.,|ui,r| {
                     let q=r.center(30.,19.);
@@ -746,17 +790,9 @@ fn status_buttons(f:&mut Flow,st:&State,ctx:Ctx,lane:Island) {
                     "mic"=>(tr("Microphone"),g::MIC,13.,c.warn),
                     "camera"=>(tr("Camera"),g::CAMERA,13.,c.good),
                     "bluetooth"=>(tr("Bluetooth"),g::BLUETOOTH,14.,if st.net.bluetooth==Some(true){c.text}else{c.faint}),
-                    "network"=>(tr("Network"),net_glyph(st),15.,if st.net.online{c.text}else{c.dim}),
-                    "sound"=>(tr("Sound"),volume_glyph(st),15.,if st.sound.muted{c.dim}else{c.text}),
                     _=>(tr("Notifications"),g::BELL,14.,if st.unread()>0{c.accent}else{c.text})
                 };
-                let mut action=Act::Toggle(What::Quick(Quick::Main));
-                let info=match key.as_str(){
-                    "network"=>if st.net.name.is_empty(){tr("Not connected").to_owned()}else{st.net.name.clone()},
-                    "sound"=>{action=Act::Tool(crate::tools::Action::Audio);speaker_tip(st)}
-                    _=>String::new()
-                };
-                chunk(f, label, info, action, &mut |f| f.add(18., |ui,r| ui.p.icon(glyph, r, size, tint)));
+                chunk(f, label, String::new(), Act::Toggle(What::Quick(Quick::Main)), &mut |f| f.add(18., |ui,r| ui.p.icon(glyph, r, size, tint)));
             }
             }
         };

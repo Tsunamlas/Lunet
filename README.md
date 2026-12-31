@@ -27,7 +27,9 @@ A native taskbar for **Windows 11 x64**, built in **Rust** on the foundations of
 
 **First run** · Try `./Lunet.exe --try` or `./Lunet-Portable.exe --try` to keep the original taskbar and keyboard shortcuts. To switch back, right-click the bar and choose **Quit**. If you need to restore Explorer's taskbar, run the same executable with `--restore`.
 
-**Updating** · Starting with 0.7.9, Lunet checks GitHub Releases and asks before installing. Use **Settings → About** to check manually or turn off checks. Update metadata is signed, and the updater verifies the executable's SHA-256. The EXEs have no Windows Authenticode signature. [Compare a manual download with SHA256SUMS.txt](https://github.com/Tsunamlas/Lunet/releases/latest/download/SHA256SUMS.txt) using `Get-FileHash .\Lunet-Portable.exe -Algorithm SHA256`.
+**Updating** · Starting with 0.7.9, Lunet checks GitHub Releases and asks before installing. Use **Settings → About** to check manually or turn off checks. The updater verifies the signed manifest for your edition, the download size and the executable’s SHA-256.
+
+**Windows SmartScreen** · The 0.7.10 EXEs do not have a Windows publisher signature (Authenticode). [SmartScreen may warn about an unrecognized app](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). Download only from this repository. In PowerShell, run `Get-FileHash .\Lunet-Portable.exe -Algorithm SHA256` or substitute `Lunet.exe`. Compare the result with the matching line in `SHA256SUMS.txt` from the **same release**. A match confirms the file matches the published bytes. It cannot verify a publisher's identity. If the hash differs, do not run the file.
 
 ## Why Lunet?
 
