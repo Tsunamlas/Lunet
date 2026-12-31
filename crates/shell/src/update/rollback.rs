@@ -96,12 +96,12 @@ mod tests {
     #[test]
     fn only_the_signed_predecessor_of_this_edition_can_run() {
         let r = record().unwrap();
-        assert_eq!(r.version.to_string(), "0.7.9");
-        assert_eq!(r.page, format!("{RELEASES}/tag/v0.7.9"));
-        assert_eq!(r.url, format!("{RELEASES}/download/v0.7.9/{ASSET}"));
+        assert_eq!(r.version.to_string(), "0.7.11");
+        assert_eq!(r.page, format!("{RELEASES}/tag/v0.7.11"));
+        assert_eq!(r.url, format!("{RELEASES}/download/v0.7.11/{ASSET}"));
         let other = if CHANNEL == "desktop" { include_str!("previous-portable.txt") } else { include_str!("previous-desktop.txt") };
         assert!(manifest(other).is_none());
-        assert!(manifest(&RECORD.replace("0.7.9", "0.7.10")).is_none());
+        assert!(manifest(&RECORD.replace("0.7.11", "0.7.12")).is_none());
         assert!(manifest(&format!("{}\nextra", RECORD.trim_end())).is_none());
         assert!(manifest(&format!("{}{}", RECORD, " ".repeat(MANIFEST_LIMIT))).is_none());
         assert!(manifest(&RECORD.lines().collect::<Vec<_>>().join("\r\n")).is_some());

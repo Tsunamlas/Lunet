@@ -1,5 +1,10 @@
 # Lunet releases
 
+## 0.7.12
+
+- Fixed the extra space that could appear between sound and battery after rearranging pinned icons on the continuous taskbar. The icons keep their individual hover areas and Ctrl-drag controls.
+- The forecast now starts with the current hour in your selected town. It advances through midnight using cached data and requests fresh weather every 15 minutes. Switching towns discards late replies for the previous location.
+
 ## 0.7.11
 
 - Move the network, sound and battery icons independently again with **Ctrl + drag**. The permanent group background is gone. Hovering over one icon highlights only that icon.
