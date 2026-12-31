@@ -8,15 +8,15 @@
 - **Downloads and updates now come from GitHub Releases.** Lunet checks the signed update manifest for your edition and verifies the file before replacing it. Installation still needs your confirmation.
 
 <p align="center">
-  <a href="https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4">
+  <a href="https://github.com/Tsunamlas/Lunet/blob/main/docs/FEATURES.md">
     <picture>
       <source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/demo-72.avif">
-      <img src="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/lunet-cover.png" width="100%" alt="Watch the 24-second Lunet demo">
+      <img src="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/lunet-cover.png" width="100%" alt="Explore the Lunet visual guide">
     </picture>
   </a>
 </p>
 
-[**Full 24-second video with sound**](https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4) · [Explore 35 screenshots](https://github.com/Tsunamlas/Lunet/blob/main/docs/FEATURES.md)
+[Explore 35 screenshots](https://github.com/Tsunamlas/Lunet/blob/main/docs/FEATURES.md)
 
 ### New to Lunet?
 

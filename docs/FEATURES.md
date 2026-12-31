@@ -1,6 +1,6 @@
 # Lunet in pictures
 
-**[Get Lunet for Windows 11](https://github.com/Tsunamlas/Lunet/releases/latest)** · [24-second video](https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4) · [Back to the project](../README.md)
+**[Get Lunet for Windows 11](https://github.com/Tsunamlas/Lunet/releases/latest)** · [Back to the project](../README.md)
 
 This tour uses the English interface from Lunet 0.7.9 with sample apps, capture text, usage figures and sensor readings. Click any screenshot to inspect it at full size. Availability depends on Windows, your device and the apps running on it.
 

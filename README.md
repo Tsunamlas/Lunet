@@ -1,15 +1,14 @@
 <p align="center">
-  <a href="https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4">
+  <a href="docs/FEATURES.md">
     <picture>
       <source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="https://raw.githubusercontent.com/Tsunamlas/Lunet/main/docs/lunet/demo-72.avif">
-      <img src="docs/lunet/lunet-cover.png" width="100%" alt="Watch Lunet in action. Start folders, audio, local transcription, weather and Codex usage.">
+      <img src="docs/lunet/lunet-cover.png" width="100%" alt="Explore Lunet’s Start folders, audio, local transcription, weather and Codex usage.">
     </picture>
   </a>
 </p>
 
 <p align="center">
   <a href="https://github.com/Tsunamlas/Lunet/releases/latest"><strong>Get Lunet for Windows 11</strong></a> &nbsp; · &nbsp;
-  <a href="https://github.com/Tsunamlas/Lunet/releases/download/v0.7.9/Lunet-Rust.mp4">Full video with sound</a> &nbsp; · &nbsp;
   <a href="docs/FEATURES.md">Visual guide</a> &nbsp; · &nbsp;
   <a href="CHANGELOG.md">What's new</a>
 </p>
@@ -29,7 +28,7 @@ A native taskbar for **Windows 11 x64**, built in **Rust** on the foundations of
 
 **Updating** · Starting with 0.7.9, Lunet checks GitHub Releases and asks before installing. Use **Settings → About** to check manually or turn off checks. The updater verifies the signed manifest for your edition, the download size and the executable’s SHA-256.
 
-**Windows SmartScreen** · The 0.7.10 EXEs do not have a Windows publisher signature (Authenticode). [SmartScreen may warn about an unrecognized app](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). Download only from this repository. In PowerShell, run `Get-FileHash .\Lunet-Portable.exe -Algorithm SHA256` or substitute `Lunet.exe`. Compare the result with the matching line in `SHA256SUMS.txt` from the **same release**. A match confirms the file matches the published bytes. It cannot verify a publisher's identity. If the hash differs, do not run the file.
+**Windows SmartScreen** · The desktop and portable EXEs do not have a Windows publisher signature (Authenticode). [SmartScreen may warn about an unrecognized app](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). Download only from this repository. In PowerShell, run `Get-FileHash .\Lunet-Portable.exe -Algorithm SHA256` or substitute `Lunet.exe`. Compare the result with the matching line in `SHA256SUMS.txt` from the **same release**. A match confirms the file matches the published bytes. It cannot verify a publisher's identity. If the hash differs, do not run the file.
 
 ## Why Lunet?
 
