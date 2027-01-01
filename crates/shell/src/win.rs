@@ -34,9 +34,14 @@ pub enum Ime {
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    Pinned(isize,bool),
+    UnderBar,
+    FileShelf,
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
+    ShelfShake,
+    ShelfResult(bool),
     GapMenu(isize, i32, i32),
     Release(isize, Button, i32, i32),
     /// The mouse was taken away in the middle of a drag.
@@ -66,8 +71,8 @@ pub enum Ev {
     /// Another instance was started with this request.
     Call(Call),
     /// Files or text dragged over a window; `None` when it leaves.
-    Drag(isize, Option<(i32, i32)>),
-    Drop(isize, Vec<String>, Option<String>),
+    Drag(isize, Option<(i32, i32)>,bool),
+    Drop(isize, Vec<String>, Option<String>,i32,i32,Option<lunet_platform::clipboard::Clip>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }
@@ -81,6 +86,7 @@ pub enum Call {
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static SHELF_CURSOR: Cell<Option<(i8,i8)>> = const { Cell::new(None) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -125,6 +131,8 @@ fn sign_out_handoff_is_limited_to_fast_start_and_a_real_shutdown() {
 pub const WAKE: u32 = WM_APP + 1;
 /// Callback of the reserved strips.
 pub const STRIP: u32 = WM_APP + 2;
+pub const SHELF_RESULT:u32=WM_APP+5;
+pub const SHELF_SHAKE: u32 = WM_APP + 4;
 pub const GAP_MENU: u32 = WM_APP + 3;
 
 pub fn push(e: Ev) {
@@ -151,14 +159,24 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// The pointer over text: a text cursor.
+fn apply_cursor(){
+    let id=match SHELF_CURSOR.get(){
+        Some((0,0))=>IDC_SIZEALL,
+        Some((0,_))=>IDC_SIZENS,
+        Some((_,0))=>IDC_SIZEWE,
+        Some((a,b)) if a==b=>IDC_SIZENWSE,
+        Some(_)=>IDC_SIZENESW,
+        None if TEXT_CURSOR.get()=>IDC_IBEAM,
+        None=>IDC_ARROW,
+    };
+    unsafe {if let Ok(c)=LoadCursorW(None,id){SetCursor(Some(c));}}
+}
+pub fn shelf_cursor(grip:Option<(i8,i8)>){
+    if SHELF_CURSOR.replace(grip)!=grip{apply_cursor()}
+}
 pub fn text_cursor(on: bool) {
     if TEXT_CURSOR.replace(on) != on {
-        unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
-                SetCursor(Some(c));
-            }
-        }
+        apply_cursor();
     }
 }
 
@@ -219,9 +237,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
-                    SetCursor(Some(c));
-                }
+                apply_cursor();
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -280,7 +296,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
             }
-            WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
+        WM_HOTKEY if w.0==crate::extras::HOTKEY as usize=>push(Ev::UnderBar),
+        WM_HOTKEY if w.0==crate::extras::SHELF_KEY as usize=>push(Ev::FileShelf),
+        WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),
             WM_DWMCOMPOSITIONCHANGED => push(Ev::Composition),
             WM_DISPLAYCHANGE => push(Ev::Display),
@@ -314,6 +332,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             // ABN_POSCHANGED (1): Explorer recalculated the work area; check our strip.
             // ABN_FULLSCREENAPP (2) and friends: look at the windows again.
             STRIP if w.0 == 1 => push(Ev::Strip),
+            SHELF_RESULT=>push(Ev::ShelfResult(w.0!=0)),
+            SHELF_SHAKE => push(Ev::ShelfShake),
             GAP_MENU => push(Ev::GapMenu(me, w.0 as i32, l.0 as i32)),
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
@@ -467,6 +487,37 @@ pub fn cursor_confined() -> bool {
     unsafe {
         let mut r = RECT::default();
         GetClipCursor(&mut r).is_ok() && (r.right - r.left < GetSystemMetrics(SM_CXVIRTUALSCREEN) || r.bottom - r.top < GetSystemMetrics(SM_CYVIRTUALSCREEN))
+    }
+}
+pub fn cursor_hidden() -> bool {
+    let mut info = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    unsafe { GetCursorInfo(&mut info).is_ok() && info.flags.0 == 0 }
+}
+
+// ShowCursor adjusts a thread counter. Balance only our own increments.
+pub struct SwitchPointer {
+    pub owner: isize,
+    pub source: isize,
+    pub retries: u8,
+    increments: u8,
+}
+impl SwitchPointer {
+    pub fn new(owner: isize, source: isize) -> Self {
+        Self { owner, source, retries: 0, increments: 0 }
+    }
+    pub fn reveal(&mut self) {
+        release_cursor();
+        if cursor_hidden() {
+            while self.increments < 8 {
+                self.increments += 1;
+                if unsafe { ShowCursor(true) } >= 0 { break; }
+            }
+        }
+    }
+}
+impl Drop for SwitchPointer {
+    fn drop(&mut self) {
+        for _ in 0..self.increments { unsafe { ShowCursor(false); } }
     }
 }
 pub fn release_cursor() {

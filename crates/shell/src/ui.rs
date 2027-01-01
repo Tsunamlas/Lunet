@@ -222,6 +222,7 @@ impl Density {
 /// What depends on the screen the view is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ctx {
+    pub fit:crate::extras::width::Fit,
     /// This screen has a visible Codex shortcut, even after dropping widgets to fit.
     pub codex_shortcut: bool,
     pub density: Density,

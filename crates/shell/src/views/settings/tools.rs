@@ -3,7 +3,7 @@ use crate::tools::{action, Action as A};
 use crate::views::deck::Deck;
 use lunet_core::tools::{Display, Feature as F, Param, Rule};
 
-fn feature(l: &mut List, f: F, name: &'static str, hint: &'static str) -> bool {
+pub(super) fn feature(l: &mut List, f: F, name: &'static str, hint: &'static str) -> bool {
     // Include familiar technical names in every language, even when a translation
     // has no trace of the English acronym. Search never starts an integration.
     if let Some(index) = &mut l.index {
@@ -37,8 +37,24 @@ fn feature(l: &mut List, f: F, name: &'static str, hint: &'static str) -> bool {
             F::Rollback => "rollback backup restore відкат повернути версію оновлення",
             F::Diagnostics => "diagnostics performance CPU GPU VRAM RAM FPS навантаження пам'ять продуктивність",
             F::Weather => "weather animations rain snow погода дощ сніг краплі",
+            F::UnderBar => "peek pass through overlap пропустити клік",
+            F::UndoMove => "ctrl z redo undo скасувати переміщення",
+            F::FileShelf => "files drag drop полиця файли",
+            F::Explain => "why hidden widgets чому приховано",
+            F::Rebind => "tray repair missing іконка відновити",
+            F::TryFirst => "trial try first пробний запуск",
+            F::Mixes => "mix audio volume мікшер звук",
+            F::Vocabulary => "TinyASR speech dictionary диктування словник",
+            F::Digest => "digest missed focus games ігри пропущені",
+            F::Budgets => "budget codeburn claude codex витрати бюджет",
+            F::Peaks => "performance diagnostics піки навантаження",
+            F::Scenes => "workspace scenes modes сценарії робота гра ефір",
+            F::Collapse => "compact compress hide стискати порядок ширина",
+            F::LivePin => "preview pin pip window превʼю закріпити",
+            F::ThemeCard => "preview png export тема картки",
         };
         index.tags = format!("{name} {hint} {tags}");
+        index.feature=crate::extras::NEW.contains(&f).then_some(f);
     }
     debug_assert!(lunet_core::i18n::known(name), "untranslated switch {name}");
     debug_assert!(hint.is_empty() || lunet_core::i18n::known(hint), "untranslated hint {hint}");
@@ -70,7 +86,7 @@ fn feature(l: &mut List, f: F, name: &'static str, hint: &'static str) -> bool {
     }
     on
 }
-fn name_and_save(l: &mut List, title: &str, field: Field, action: Act) {
+pub(super) fn name_and_save(l: &mut List, title: &str, field: Field, action: Act) {
     let label = tr("Save");
     let w = l.ui.p.measure(label, 13., 600) + 32.;
     let edit = ((l.a.w - 2. * ROW_PAD) * 0.31).clamp(94., 188.);
@@ -93,7 +109,7 @@ fn slider(l: &mut List, title: &str, p: Param, px: bool) {
     l.ui.slider(rect(q.right() - 229., q.cy() - 14., 152., 28.), (v - a) as f32 / (b - a) as f32, None, title, Slide::Shape(p));
     l.ui.right(&format!("{v}{}", if px { " px" } else { "%" }), rect(q.right() - 70., q.y, 70., q.h), 12.5, 500, l.ui.c.text);
 }
-fn remove(l: &mut List, title: &str, on: Act, delete: Act) {
+pub(super) fn remove(l: &mut List, title: &str, on: Act, delete: Act) {
     if let Some(q) = l.row(title, "", 150.) {
         l.ui.button(rect(q.right() - 144., q.cy() - 16., 103., 32.), None, tr("Apply"), Kind::Normal, on).detail = title.into();
         l.ui.button(rect(q.right() - 34., q.cy() - 16., 34., 32.), Some(g::CLOSE), "", Kind::Normal, delete).tip = Some(tr("Remove").into());
@@ -141,8 +157,13 @@ fn visual(l: &mut List) {
             l.note(tr("Working…"));
         }
         for (i, t) in st.cfg.tools.themes.iter().enumerate() {
-            if let Some(q) = l.row(&t.name, "", 348.) {
+            let cards=st.on(F::ThemeCard);
+            if let Some(q) = l.row(&t.name, "", if cards{386.}else{348.}) {
                 let mut x = q.right();
+                if cards {
+                    x-=36.;
+                    l.ui.icon_button(rect(x,q.cy()-16.,32.,32.),g::PICTURE,tr("Save preview"),crate::extras::act(crate::extras::Command::Card(Some(i))));
+                }
                 for (label, a) in [
                     (
                         tr("Remove"),

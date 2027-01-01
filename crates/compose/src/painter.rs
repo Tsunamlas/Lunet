@@ -510,6 +510,17 @@ impl<'a> Painter<'a> {
         Some(made)
     }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
+    /// Rotate a card around its own centre, preserving the DPI transform.
+    pub fn tilted(&self, a:Rect, radians:f32, draw:impl FnOnce()) {
+        let (s,c)=radians.sin_cos();
+        let base=self.base;
+        let m=Matrix3x2{M11:c*self.scale,M12:s*self.scale,M21:-s*self.scale,M22:c*self.scale,
+            M31:base.M31+(a.cx()*(1.-c)+a.cy()*s)*self.scale,
+            M32:base.M32+(a.cy()*(1.-c)-a.cx()*s)*self.scale};
+        unsafe{self.dc.SetTransform(&m);}
+        draw();
+        unsafe{self.dc.SetTransform(&base);}
+    }
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
         if !self.sees(a) {
             return;

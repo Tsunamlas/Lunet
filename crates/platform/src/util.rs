@@ -280,6 +280,42 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 }
 
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
+/// Explicit Lunet commands only. Never alter the system Task Manager registration.
+pub fn open_task_manager() {
+    if !try_alternative_manager(open) {open("taskmgr.exe");}
+}
+
+fn try_alternative_manager(mut launch: impl FnMut(&str)->bool)->bool {
+    let roots: Vec<_> = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .iter().filter_map(|v|std::env::var_os(v).map(|s| {
+            let p=PathBuf::from(s);
+            if *v=="LOCALAPPDATA"{p.join("Programs")}else{p}
+        })).collect();
+    let mut attempted=std::collections::HashSet::new();
+    for (folder,exe) in [("Argus","Argus.exe"),("SystemInformer","SystemInformer.exe"),
+        ("System Informer","SystemInformer.exe"),("Process Hacker 2","ProcessHacker.exe"),
+        ("Process Explorer","procexp64.exe"),("Process Explorer","procexp.exe")] {
+        let key=format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+        let registered=[HKEY_CURRENT_USER,HKEY_LOCAL_MACHINE].into_iter()
+            .filter_map(|h|reg_text(h,&key,"")).map(|s|PathBuf::from(s.trim_matches('"')));
+        for path in roots.iter().map(|root|root.join(folder).join(exe)).chain(registered) {
+            if path.is_absolute() && path.file_name().is_some_and(|f|f.eq_ignore_ascii_case(exe))
+                && attempted.insert(path.clone()) && path.is_file() && launch(&path.to_string_lossy()) {return true}
+        }
+    }
+    false
+}
+
+#[test]
+#[ignore = "requires an installed Argus desktop client"]
+fn argus_wins_without_starting_a_process(){
+    let mut seen=Vec::new();
+    assert!(try_alternative_manager(|path|{seen.push(path.to_owned());true}));
+    assert_eq!(seen.len(),1);
+    assert!(seen[0].to_lowercase().ends_with(r"\argus\argus.exe"));
+    assert!(!try_alternative_manager(|_|false));
+}
+
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }

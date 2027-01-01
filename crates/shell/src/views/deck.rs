@@ -7,6 +7,9 @@ use lunet_core::{rect, Rect};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Deck {
+    Shelf,
+    Stack(usize),
+    Digest,
     Group(usize),
     Transfers,
     Workspaces,
@@ -19,6 +22,8 @@ pub enum Deck {
 impl Deck {
     pub fn title(&self, st: &State) -> String {
         match self {
+            Self::Stack(_)|Self::Shelf=>tr("File shelf").into(),
+            Self::Digest=>tr("While you were away").into(),
             Self::Group(i) => st.cfg.tools.groups.get(*i).map(|g| g.name.clone()).unwrap_or_else(|| tr("App folders").into()),
             Self::Speech => "TinyASR".into(),
             Self::Discord => "Discord".into(),
@@ -31,6 +36,11 @@ impl Deck {
     }
     fn dimensions(&self, st: &State) -> (f32, f32, f32) {
         match self {
+            Self::Stack(_)=>(212.,160.,0.),
+            Self::Shelf if st.extra.more.shelf.preview.is_some()=>(520.,380.,0.),
+            Self::Shelf if !st.extra.more.shelf.expanded => (212.,160.,0.),
+            Self::Shelf=>(380.,108.,st.extra.more.shelf.len() as f32*48.),
+            Self::Digest=>(358.,108.,crate::extras::digest::height(st)),
             Self::Group(i) => (332., 106., 52. * st.cfg.tools.groups.get(*i).map_or(0, |g| g.members.len()) as f32),
             Self::Discord => {
                 let mixer = st.sound.sessions.iter().any(|s| lunet_platform::discord::client(&s.exe));
@@ -55,6 +65,12 @@ impl Deck {
         Act::Toggle(What::Deck(self))
     }
     pub fn draw(&self, ui: &mut Ui) {
+        if let Self::Stack(i)=self {return crate::extras::shelf::inactive(ui,*i);}
+        if *self == Self::Shelf {
+            if ui.st.extra.more.shelf.preview.is_some(){return crate::extras::shelf::preview(ui);}
+            crate::extras::shelf::grip_bar(ui);
+            if !ui.st.extra.more.shelf.expanded { return crate::extras::shelf::stack(ui); }
+        }
         if matches!(self, Self::Speech) { return crate::speech::draw(ui); }
         if matches!(self, Self::Picture) {
             return crate::picture_editor::draw(ui);
@@ -62,7 +78,8 @@ impl Deck {
         let (st, c) = (ui.st, ui.c);
         let mut a = ui.p.area().inset(14., 14.);
         let mut row = a.cut_top(34.);
-        ui.icon_button(row.cut_right(30.), g::CLOSE, tr("Close"), Act::Close);
+        let close=if *self==Self::Shelf{crate::extras::act(crate::extras::Command::HideShelf)}else{Act::Close};
+        ui.icon_button(row.cut_right(30.), g::CLOSE, tr("Close"), close);
         if matches!(self, Self::Reply) {
             ui.text(tr("Quick reply"), row.inset(4., 0.), 15., 600, c.text);
             if let Some(n) = st.extra.target.as_ref().filter(|n| st.can_reply(n)) {
@@ -83,8 +100,14 @@ impl Deck {
             let button = row.cut_right(34.);
             ui.icon_button(button, g::FOLDER, tr("Ungroup"), action(A::Ungroup(*i, None)));
         }
+        if *self == Self::Shelf {
+            row.cut_left(34.);
+            ui.icon_button(row.cut_right(34.),g::MORE,tr("File shelf"),crate::extras::act(crate::extras::Command::ShelfMenu));
+        }
         ui.text(&self.title(st), row.inset(4., 0.), 16., 600, c.text);
         match self {
+            Self::Shelf=>crate::extras::shelf::header(ui,&mut a),
+            Self::Digest=>crate::extras::digest::header(ui,&mut a),
             Self::Group(i) => {
                 let mut q = a.cut_top(38.).inset(0., 3.);
                 ui.icon_button(q.cut_right(36.), g::CHECK, tr("Rename"), action(A::Rename(*i)));
@@ -101,6 +124,8 @@ impl Deck {
         a.cut_top(6.);
         let total = self.dimensions(st).2;
         if total == 0. {
+            if *self==Self::Digest{ui.center(tr("No notifications"),a,12.5,400,c.dim);return}
+            if *self==Self::Shelf{ui.center(tr("Drop on the shelf"),a,12.5,400,c.dim);return}
             ui.center(if matches!(self, Self::Transfers) { tr("No active transfers") } else { tr("Save your open windows") }, a, 13., 400, c.dim);
         } else {
             ui.out.body = Some((a, total));
@@ -146,8 +171,10 @@ impl Deck {
             }
             Self::Discord => crate::voice::voice(ui),
             Self::Hardware => crate::telemetry::hardware(ui),
+            Self::Shelf=>crate::extras::shelf::rows(ui,a),
+            Self::Digest=>crate::extras::digest::rows(ui,a),
             Self::Speech => crate::speech::body(ui),
-            Self::Picture | Self::Reply => {}
+            Self::Stack(_) | Self::Picture | Self::Reply => {}
             Self::Transfers => {
                 for (hwnd, id, progress) in st.downloads() {
                     use lunet_platform::tray::ProgressKind::*;

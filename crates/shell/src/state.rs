@@ -62,6 +62,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Shelf(Option<String>),
     Codex,
     App(String),
     StartApp(String),
@@ -74,6 +75,7 @@ pub enum Menu {
     /// Scene picker opened from Settings, without the taskbar context menu.
     SettingsBackdrop(usize),
     Widgets,
+    Modes,
     Power,
     /// The languages to choose from.
     Language,
@@ -119,6 +121,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    MixName, WordFrom, WordTo, Daily(usize),
     ToolName, Reply, Workspace, Group(usize),
     Search,
     SettingsQuery,
@@ -142,6 +145,7 @@ pub enum Field {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
+    Width,
     Shape(lunet_core::tools::Param),
     Volume,
     Brightness(isize),
@@ -352,6 +356,7 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
+    Digest,
     Update,
 }
 

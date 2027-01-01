@@ -166,7 +166,7 @@ unsafe fn text(t: &str) -> Result<IDataObject> {
     unsafe { data_object(CF_UNICODETEXT, &b) }
 }
 
-unsafe fn data_object(cf: CLIPBOARD_FORMAT, b: &[u16]) -> Result<IDataObject> {
+pub(crate) unsafe fn data_object(cf: CLIPBOARD_FORMAT, b: &[u16]) -> Result<IDataObject> {
     unsafe {
         let data: IDataObject = SHCreateDataObject(None, None, None)?;
         let g = GlobalAlloc(GMEM_MOVEABLE, b.len() * 2)?;

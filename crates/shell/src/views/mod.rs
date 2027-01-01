@@ -85,6 +85,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Deck(deck::Deck::Discord) => VOICE | SOUND | VIEW | APPS,
         What::Deck(deck::Deck::Hardware) => METRICS | STATS | VIEW,
+        What::Deck(deck::Deck::Digest) => NOTES | ICONS | VIEW,
         What::Deck(_) => APPS | ICONS | TRANSFER | VIEW | EDIT,
         // A saved icon order can place any control on any of these surfaces.
         What::Island(I::Status | I::Tray | I::Controls(_)) => TRAY | CLOCK | VOICE | METRICS | TRANSFER | NET | SOUND | POWER | WEATHER | PRIVACY | NOTES | PILL | ICONS | APPS,
@@ -112,6 +113,9 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(Page::About)=>METRICS|VIEW|EDIT|ICONS|UPDATE,
+        What::Settings(Page::Ai)=>LIMITS|VIEW|EDIT|ICONS|UPDATE,
+        What::Settings(Page::Alerts)=>NOTES|VIEW|EDIT|ICONS|UPDATE,
+        What::Settings(Page::Tray)=>TRAY|VIEW|EDIT|ICONS|UPDATE,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }

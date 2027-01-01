@@ -34,6 +34,10 @@ pub fn update(input: isize, band: Option<Band>) {
     drop(bands);
     // Keep the installer off the renderer's message pump. No disk, drawing
     // or synchronous cross-process calls in the low-level callback.
+    ensure_hook();
+}
+
+fn ensure_hook() {
     START.call_once(|| {
         let _ = std::thread::Builder::new().name("bar-gap".into()).spawn(listen);
     });
@@ -54,7 +58,7 @@ fn listen() {
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
         let mut handler = None;
         loop {
-            let want = TAKEN.get() || BANDS.lock().is_ok_and(|bands| !bands.is_empty());
+            let want = SHAKE_HOST.load(Ordering::Relaxed) != 0 || TAKEN.get() || BANDS.lock().is_ok_and(|bands| !bands.is_empty());
             if want && handler.is_none() {
                 handler = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), None, 0).ok();
             } else if !want {
@@ -90,9 +94,71 @@ fn route(p: POINT) -> bool {
     }
 }
 
+static SHAKE_HOST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+pub fn listen_shake(host: isize) {
+    if SHAKE_HOST.load(Ordering::Relaxed) != host {
+        SHAKE_HOST.store(host, Ordering::Release);
+        ensure_hook();
+    }
+}
+
+#[derive(Clone,Copy)]
+struct Shake {
+    peak: i32,
+    direction: i32,
+    turns: u8,
+    start: u32,
+}
+impl Shake {
+    fn new(x:i32, time:u32) -> Self {
+        Self {peak:x, direction:0, turns:0, start:time}
+    }
+    fn update(&mut self, x:i32, time:u32) -> bool {
+        let delta = x - self.peak;
+        if delta.signum() == self.direction {
+            self.peak=x;
+        } else if delta.abs() >= 36 {
+            if self.direction == 0 || time.wrapping_sub(self.start) > 650 {
+                self.turns=0;
+                self.start=time;
+            } else {
+                self.turns+=1;
+            }
+            self.direction=delta.signum();
+            self.peak=x;
+        }
+        self.turns >= 3
+    }
+}
+thread_local! { static DRAG: Cell<Option<Shake>> = const { Cell::new(None) }; }
+fn shake(msg:u32, event:&MSLLHOOKSTRUCT) {
+    let host=SHAKE_HOST.load(Ordering::Acquire);
+    if host==0 || msg==WM_LBUTTONUP { DRAG.set(None); return; }
+    if msg==WM_LBUTTONDOWN {
+        DRAG.set(Some(Shake::new(event.pt.x,event.time)));
+    } else if msg==WM_MOUSEMOVE {
+        if let Some(mut drag)=DRAG.take() {
+            if drag.update(event.pt.x,event.time) {
+                unsafe { let _=PostMessageW(Some(hwnd(host)),crate::win::SHELF_SHAKE,WPARAM(0),LPARAM(0)); }
+            } else { DRAG.set(Some(drag)); }
+        }
+    }
+}
+
+#[test]
+fn shake_needs_fast_deliberate_reversals() {
+    for (step, distance, trigger) in [(90,60,true),(90,10,false),(400,60,false)] {
+        let mut s=Shake::new(0,0);
+        for i in 1..=4 {
+            assert_eq!(s.update(if i%2==1 {distance} else {0},i*step),trigger && i==4);
+        }
+    }
+}
+
 unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
+            shake(w.0 as u32, &*(l.0 as *const MSLLHOOKSTRUCT));
             match w.0 as u32 {
                 WM_RBUTTONDOWN if route((*(l.0 as *const MSLLHOOKSTRUCT)).pt) => {
                     TAKEN.set(true);

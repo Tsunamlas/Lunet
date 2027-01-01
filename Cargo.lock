@@ -9,6 +9,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -54,6 +63,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -223,7 +243,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lunet-compose"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "lunet-motion",
  "lunet-shapes",
@@ -234,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "lunet-core"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "flate2",
  "lunet-shapes",
@@ -245,11 +265,11 @@ dependencies = [
 
 [[package]]
 name = "lunet-motion"
-version = "0.7.12"
+version = "0.7.13"
 
 [[package]]
 name = "lunet-platform"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "flate2",
  "lunet-core",
@@ -265,14 +285,14 @@ dependencies = [
 
 [[package]]
 name = "lunet-shapes"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "lunet-shell"
-version = "0.7.12"
+version = "0.7.13"
 dependencies = [
  "lunet-compose",
  "lunet-core",
@@ -285,6 +305,7 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "winresource",
+ "zip",
 ]
 
 [[package]]
@@ -731,6 +752,19 @@ dependencies = [
  "thiserror",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "zip"
+version = "4.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "flate2",
+ "indexmap",
+ "memchr",
 ]
 
 [[package]]

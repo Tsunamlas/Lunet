@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn a_busy_timer_and_secret_input_have_only_numeric_costs_and_categories() {
         let mut w = Work::default();
-        let e = Ev::Drop(123, vec!["SECRET".into()], Some("SECRET".into()));
+        let e = Ev::Drop(123, vec!["SECRET".into()], Some("SECRET".into()),1,2,None);
         w.end(event(&e), Instant::now());
         for _ in 0..1000 {
             w.end(Task::Timer(Tick::BarTint), Instant::now());

@@ -63,6 +63,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 /// The setting for the current monitor can hide the desktop target for just this scene.
 pub fn with_peek(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, peek: bool) -> Vec<(Island, Rect)> {
     let hidden = st.hidden_widgets(ctx.monitor);
+    let previous=std::mem::take(&mut ctx.fit);
+    let priorities=st.priority(ctx.monitor);
     let mut filtered: Vec<_> = st.cfg.bar.order.iter().copied().filter(|k| !hidden.contains(k) || grown.is_some_and(|v| v.0 == *k)).collect();
     let drag = crate::icon_order::active(st, ctx.monitor, false);
     let anchors = &st.cfg.tools.icon_anchors;
@@ -132,6 +134,27 @@ pub fn with_peek(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, 
     }
     let slot = bar::slot(*ctx);
     let least = base(*ctx);
+    if let Some(priority)=priorities{
+        // First shorten the requested blocks, then put the nominated items
+        // in the keyboard-accessible Widgets menu. Never move an open panel.
+        let eligible=|kind|st.size_candidate(kind)&&grown.is_none_or(|g|g.0!=kind);
+        for &kind in priority.compact.iter().filter(|k|eligible(**k)){
+            if available(&items)>=least+n as f32*slot+previous.margin(kind){continue}
+            let Some(item)=items.iter_mut().find(|p|p.kind==kind)else{continue};
+            let mut trial=*ctx;
+            trial.fit.shorten(kind);
+            let w=bar::size(st,sh,trial,kind).0;
+            if w<item.w{item.w=w;ctx.fit=trial.fit;}
+        }
+        for &kind in priority.overflow.iter().filter(|k|eligible(**k)){
+            if available(&items)>=least+n as f32*slot+previous.margin(kind){continue}
+            if !items.iter().any(|p|p.kind==kind){continue}
+            items.retain(|p|p.kind!=kind);ctx.fit.remove(kind);
+            if kind==Island::Ai&&ctx.codex_shortcut{
+                ctx.codex_shortcut=false;n=st.tasks_on(ctx.monitor,false).len();
+            }
+        }
+    }
     loop {
         let room = available(&items);
         ctx.apps = fit_apps(n, slot, least, room);
@@ -145,8 +168,10 @@ pub fn with_peek(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, 
             Island::Disk | Island::Tray => 1,
             _ => 2,
         };
-        let Some(out) = items.iter().filter(|i| !i.kind.fixed() && i.kind != Island::ShowDesktop).max_by_key(|i| (priority(i), far(i))).map(|i| i.kind) else { break };
+        let rank=|kind|priorities.map_or(0,|p|if p.overflow.contains(&kind){2}else if p.compact.contains(&kind){1}else{0});
+        let Some(out) = items.iter().filter(|i| !i.kind.fixed() && i.kind != Island::ShowDesktop && grown.is_none_or(|(k,_)|k!=i.kind)).max_by_key(|i| (rank(i.kind),priority(i), far(i))).map(|i| i.kind) else { break };
         items.retain(|i| i.kind != out);
+        if st.on(lunet_core::tools::Feature::Collapse){ctx.fit.remove(out);}
         if out == Island::Ai && ctx.codex_shortcut {
             ctx.codex_shortcut = false;
             n = st.tasks_on(ctx.monitor, false).len();
@@ -255,10 +280,53 @@ mod tests {
     use lunet_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = lunet_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn narrow_screens_use_per_display_priority_without_mutating_order(){
+        use lunet_core::{extras::Priorities,tools::Feature,tasks::Task};
+        use crate::state::{Toast,To};
+        use std::time::{Duration,Instant};
+        use Island::*;
+        let sh=shared();
+        let(mut ctx,mut st)=screen(1536.,864.);
+        st.cfg.tools.enable(Feature::Collapse,true);
+        st.cfg.bar.order=vec![Cpu,Memory,Pill,Apps,Disk,Status];
+        st.cfg.tools.extras.priorities.insert(String::new(),Priorities{compact:vec![Pill,Cpu],overflow:vec![Disk,Memory]});
+        st.tasks=(0..14).map(|k|Task{id:format!("demo-{k}"),windows:vec![k+1],pinned:false}).collect();
+        let saved=st.cfg.bar.order.clone();
+        let mut saw_art=false;
+        let mut saw_menu=false;
+        for dpi in [1.,1.25,1.5]{
+            for continuous in [false,true]{
+                st.cfg.bar.continuous=continuous;
+                for title in ["Intro","Music with a long title that should make space for the tray"]{
+                    st.track=Some(lunet_platform::media::Track{app:"Music".into(),title:title.into(),artist:"Band".into(),cover:None,playing:true,position:12.,duration:55.,at:Instant::now(),can_prev:true,can_next:true,can_seek:true,sources:1});
+                    for toast in [false,true]{
+                        st.toast=toast.then(||Toast{note:lunet_platform::notify::Note{id:2,app:"Test".into(),aumid:"test".into(),title:"Hello".into(),body:"Message".into(),at:5,fraction:0,reply:None,face:None,link:None},to:To::Sender,until:Instant::now()+Duration::from_secs(5)});
+                        for px in [2560.,1536.,1280.,1080.,1280.,1920.,3840.]{
+                            ctx.w=px/dpi;
+                            let v=islands(&st,&sh,&mut ctx,None);
+                            assert!(v.windows(2).all(|p|p[0].1.right()<=p[1].1.x+0.1),"{} {v:?}",ctx.w);
+                            assert!(v.iter().all(|(_,r)|r.x>=-0.1&&r.right()<=ctx.w+0.1),"{} {v:?}",ctx.w);
+                            assert!([Status,Apps].iter().all(|k|v.iter().any(|i|i.0==*k)));
+                            saw_art|=ctx.fit.compact(Pill);
+                            saw_menu|=ctx.fit.overflow(Disk);
+                            if px==3840.{assert_eq!(ctx.fit,Default::default());}
+                        }
+                    }
+                }
+            }
+        }
+        assert!(saw_art&&saw_menu);
+        assert_eq!(st.cfg.bar.order,saved);
+        st.cfg.tools.enable(Feature::Collapse,false);
+        ctx.w=840.;
+        islands(&st,&sh,&mut ctx,None);
+        assert_eq!(ctx.fit,Default::default());
     }
     #[test]
     fn status_expands_left_while_media_stays_on_both_edges() {

@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 pub struct Pending {
+    pub scene:bool,
+    initial: BTreeSet<(isize,u32)>,
     deadline: Instant,
     entries: Vec<LayoutEntry>,
     taken: BTreeSet<isize>,
@@ -42,6 +44,9 @@ impl App {
         if name.is_empty() {
             name = format!("{} {}", tr("Workspaces"), st.cfg.tools.spaces.len() + 1);
         }
+        if st.cfg.tools.spaces.iter().any(|w|w.name.eq_ignore_ascii_case(&name)){
+            self.say(tr("Workspaces"),tr("Choose another name"));return
+        }
         self.set(|c| c.tools.spaces.insert(0, Workspace { name, windows }));
         self.st.drafts.remove(&Field::Workspace);
         self.set_field(None);
@@ -74,7 +79,8 @@ impl App {
             });
         }
         self.cancel(Tick::Workspaces);
-        self.st.extra.pending = Some(Pending { deadline: Instant::now() + Duration::from_secs(18), entries, taken: BTreeSet::new(), skipped });
+        let initial=self.st.wins.iter().map(|w|(w.hwnd,w.pid)).collect();
+        self.st.extra.pending = Some(Pending { scene:false,initial,deadline: Instant::now() + Duration::from_secs(18), entries, taken: BTreeSet::new(), skipped });
         self.after(Tick::Workspaces, 50);
     }
     pub fn arrange_workspace(&mut self) {
@@ -85,16 +91,23 @@ impl App {
         self.windows();
         let monitors = util::monitors();
         let st = &self.st;
+        let mut moved=Vec::new();
         pending.entries.retain(|e| {
             let Some(w) = st.wins.iter().find(|w| w.pid != std::process::id() && !pending.taken.contains(&w.hwnd) && st.owner.get(&w.hwnd) == Some(&e.app)) else { return true };
             let Some(m) = monitors.iter().find(|m| m.name == e.device).or_else(|| monitors.iter().find(|m| m.primary)) else { return true };
             let Some(l) = wins::workspace_landing(m, e.bounds, e.maximized) else { return true };
+            if pending.scene && wins::fullscreen(w.hwnd).is_some(){pending.skipped+=1;return false}
+            let before=if pending.scene && st.active_mode().is_some()&&pending.initial.contains(&(w.hwnd,w.pid)){
+                crate::extras::mode::Moved::capture(w,&monitors,m,&l,e.maximized)
+            }else{None};
             if wins::pid(util::hwnd(w.hwnd)) != w.pid || !wins::move_to(w.hwnd, &l) {
                 return true;
             }
             pending.taken.insert(w.hwnd);
+            if let Some(old)=before{moved.push(old);}
             false
         });
+        self.st.extra.more.scene.moved.extend(moved);
         if !pending.entries.is_empty() && Instant::now() < pending.deadline {
             self.st.extra.pending = Some(pending);
             self.after(Tick::Workspaces, 450);

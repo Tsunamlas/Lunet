@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn large_desktops_page_without_shrinking_tiles_or_jumping_on_the_last_page() {
         for (w, h) in [(640., 480.), (1280., 720.), (1920., 1080.), (3840., 2160.)] {
-            let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w, h };
+            let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w, h };
             let front = page(121, 0, ctx);
             for i in 0..121 {
                 let p = page(121, i, ctx);
@@ -156,7 +156,7 @@ mod tests {
             st.wins.push(lunet_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 0 });
             st.switch.push(hwnd);
         }
-        let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(&st, ctx);
         let mut shown = vec![];
         let gfx = lunet_compose::Gfx::new().unwrap();
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn any_number_of_windows_fits_the_screen() {
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {
-            let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w, h };
+            let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 0, w, h };
             for n in 1..60 {
                 let (cols, tw, th) = grid(n, ctx);
                 assert!(cols as f32 * tw + 2.0 * PAD <= w && n.div_ceil(cols) as f32 * th + 2.0 * PAD <= h * 0.8, "{n} on {w}x{h}");
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn wide_rather_than_tall() {
-        let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let cols = |n| grid(n, ctx).0;
         assert_eq!((cols(1), cols(2), cols(3), cols(4)), (1, 2, 3, 2));
         assert_eq!((cols(5), cols(6), cols(7), cols(8), cols(9)), (3, 3, 4, 4, 3));

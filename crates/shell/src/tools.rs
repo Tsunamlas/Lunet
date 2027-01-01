@@ -11,6 +11,7 @@ use std::time::Instant;
 
 #[derive(Default)]
 pub struct Runtime {
+    pub more: crate::extras::Runtime,
     pub speech: crate::speech::Status,
     pub reordering: Option<crate::icon_order::Drag>,
     pub settling: Option<crate::icon_order::Slide>,
@@ -46,6 +47,7 @@ pub struct Runtime {
 }
 #[derive(Clone)]
 pub enum Action {
+    Extra(crate::extras::Command),
     Diagnostics,
     Speech(crate::speech::Button),
     AltOptions,
@@ -91,7 +93,7 @@ impl State {
         self.on(F::Reply) && !self.private_mode() && n.id != 0 && n.reply.is_some()
     }
     pub fn private_mode(&self) -> bool {
-        self.on(F::Private) && (!self.cfg.tools.auto_private || self.extra.streaming)
+        self.active_mode().is_some_and(|m|m.private) || self.on(F::Private) && (!self.cfg.tools.auto_private || self.extra.streaming)
     }
     pub fn window_caption(&self, w: &lunet_platform::wins::Win) -> String {
         if self.private_mode() {
@@ -101,7 +103,7 @@ impl State {
         }
     }
     pub fn private_item(w: &What) -> bool {
-        matches!(w, What::Clips | What::Code | What::Shot | What::Deck(crate::views::deck::Deck::Picture | crate::views::deck::Deck::Reply | crate::views::deck::Deck::Speech) | What::Menu(crate::state::Menu::Stash(_)))
+        matches!(w, What::Clips | What::Code | What::Shot | What::Deck(crate::views::deck::Deck::Picture | crate::views::deck::Deck::Reply | crate::views::deck::Deck::Speech | crate::views::deck::Deck::Shelf | crate::views::deck::Deck::Digest) | What::Menu(crate::state::Menu::Stash(_)))
     }
     pub fn group(&self, id: &str) -> Option<usize> {
         if !self.on(F::Groups) {
@@ -149,17 +151,21 @@ impl State {
         }
         self.extra.monitors.iter().find(|d| d.id == m).and_then(|d| self.cfg.tools.displays.get(&d.name))
     }
-    fn active_rule(&self, m: isize) -> Option<&lunet_core::tools::Rule> {
+    fn active_rule(&self,m:isize)->Option<&lunet_core::tools::Rule>{
+        self.active_rule_entry(m).map(|(_,r)|r)
+    }
+    pub fn active_rule_entry(&self, m: isize) -> Option<(&String,&lunet_core::tools::Rule)> {
         if !self.on(F::Rules) || self.cfg.tools.rules.is_empty() {
             return None;
         }
         let mut local = self.wins.iter().filter(|w| !w.minimized && w.monitor == m && self.space_key(w).is_some());
         let w = local.clone().find(|w| w.hwnd == self.active).or_else(|| local.next())?;
         let key = self.space_key(w)?;
-        self.cfg.tools.rules.get(key).or_else(|| self.cfg.tools.rules.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v))
+        self.cfg.tools.rules.get_key_value(key).or_else(|| self.cfg.tools.rules.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)))
     }
     pub fn hidden_widgets(&self, m: isize) -> Vec<Island> {
         let mut hide = Vec::new();
+        if let Some(mode)=self.active_mode(){hide.extend_from_slice(&mode.hidden);}
         if let Some(rule) = self.active_rule(m) {
             hide.extend_from_slice(&rule.hidden)
         }
@@ -226,7 +232,7 @@ impl App {
         let generation = state.alt_generation;
         state.alt = None;
         state.alt_status = Status::Off;
-        if !self.st.cfg.tools.altsnap || self.run.hands_off { return; }
+        if !self.st.cfg.tools.altsnap || self.run.hands_off || self.run.trial { return; }
         let report = self.link.post(crate::jobs::Msg::Tool);
         state.alt = Instance::start(lunet_core::i18n::language_code(),
             std::sync::Arc::new(move |v| report(ResultMsg::AltStatus(generation,v))));
@@ -263,6 +269,7 @@ impl App {
     }
     pub fn tool_action(&mut self, a: Action, at: At) {
         match a {
+            Action::Extra(cmd) => self.extra_action(cmd, at),
             Action::Speech(cmd) => self.speech_action(cmd),
             Action::AltOptions => {
                 use lunet_platform::alt_snap::Status;
@@ -346,7 +353,8 @@ impl App {
             Action::Restore(i) => self.open_workspace(i),
             Action::DeleteWorkspace(i) => self.set(|c| {
                 if i < c.tools.spaces.len() {
-                    c.tools.spaces.remove(i);
+                    let removed=c.tools.spaces.remove(i);
+                    for mode in &mut c.tools.extras.modes{if mode.workspace==removed.name{mode.workspace.clear();}}
                 }
             }),
             Action::Rename(i) => {
@@ -386,7 +394,7 @@ impl App {
             }
             Action::LoadTheme(i) => {
                 if let Some(t) = self.st.cfg.tools.themes.get(i).cloned() {
-                    self.set(|c| t.apply(c));
+                    if self.st.on(F::ThemeCard){self.preview_theme(t,false)}else{self.set(|c| t.apply(c));}
                 }
             }
             Action::ExportTheme(_) | Action::ImportTheme => {
@@ -468,6 +476,7 @@ impl App {
             ResultMsg::Theme(r, export) => {
                 self.st.extra.theme_wait = false;
                 match r {
+                    Ok(Some(t)) if !export && self.st.on(F::ThemeCard) => self.preview_theme(t,true),
                     Ok(Some(t)) if !export => self.set(|c| {
                         c.tools.themes.insert(0, t);
                     }),

@@ -1,7 +1,9 @@
 //! TinyASR is independent of the privacy indicator for other apps' microphones.
 use crate::app::App;
 use crate::jobs::Msg;
-use crate::state::{Act, What};
+use crate::state::{Act, What,Field};
+use lunet_core::tools::Feature;
+use lunet_core::extras::{Replacement,substitute};
 use crate::tools::{action, Action, ResultMsg};
 use crate::ui::*;
 use crate::views::{deck::Deck, topic};
@@ -33,6 +35,9 @@ pub struct Status {
     phase: Phase,
     error: Option<Issue>,
     text: String,
+    alternative: Option<String>,
+    original:bool,
+    editing: Option<usize>,
     live:String,
     copied: bool,
     // Byte offsets of pages reached by the user, starting after the first page.
@@ -41,6 +46,7 @@ pub struct Status {
 
 pub enum Signal {
     Event(Event),
+    Corrected(String,String),
     Picked(Option<PathBuf>),
 }
 
@@ -57,6 +63,10 @@ pub enum Button {
     Copy,
     Clear,
     Paste,
+    Original,
+    Learn(usize),
+    Choose(usize,usize),
+    Done,
     Page(usize),
     Languages(usize),
     Select(SpeechLanguage),
@@ -67,6 +77,10 @@ fn button(b: Button) -> Act {
 }
 
 impl Status {
+    pub fn disable_dictionary(&mut self){
+        if let Some(raw)=self.alternative.take().filter(|_|!self.original){self.text=raw}
+        self.trail.clear(); self.editing=None; self.original=false; self.copied=false;
+    }
     pub fn check(&mut self,lang:SpeechLanguage) {
         if self.phase == Phase::Idle && self.error != Some(Issue::Model) {
             self.ready = speech::ready(lang);
@@ -77,6 +91,7 @@ impl Status {
         self.job = None;
         self.phase = Phase::Idle;
         self.text = String::new(); self.live.clear();
+        self.alternative=None; self.original=false; self.editing=None;
         self.trail.clear();
         self.copied = false;
         self.error = None;
@@ -114,6 +129,30 @@ impl Status {
 }
 
 impl App {
+    pub fn save_replacement(&mut self){
+        let lang=self.st.cfg.tools.speech_language.code();
+        let from=self.st.draft(Field::WordFrom).trim().to_owned();
+        let to=self.st.draft(Field::WordTo).trim().to_owned();
+        if from.is_empty()||to.is_empty()||from==to||from.len()>256||to.len()>512||from.chars().chain(to.chars()).any(char::is_control){
+            self.say(tr("Voice typing"),tr("That did not work"));return
+        }
+        let key=from.to_lowercase();
+        let entry=Replacement{lang:lang.into(),from,to};
+        self.set(|c|{
+            let words=&mut c.tools.extras.words;
+            words.retain(|w| w.lang!=lang || w.from.to_lowercase()!=key);
+            words.insert(0,entry);
+        });
+        self.st.drafts.remove(&Field::WordFrom);
+        self.st.drafts.remove(&Field::WordTo);
+        self.set_field(None);
+        let s=&mut self.st.extra.speech;
+        if s.editing.take().is_some(){
+            s.disable_dictionary();
+            let text=substitute(&self.st.cfg.tools.extras.words,lang,&s.text);
+            if text!=s.text{s.alternative=Some(std::mem::replace(&mut s.text,text));}
+        }
+    }
     fn speech_begin(&mut self, job: Command) {
         let s = &mut self.st.extra.speech;
         if s.job.is_some() {
@@ -128,7 +167,18 @@ impl App {
         };
         let id = s.generation;
         let post = self.link.post(Msg::Tool);
-        match speech::start(job, Arc::new(move |e| post(ResultMsg::Speech(id, Signal::Event(e))))) {
+        let lang=self.st.cfg.tools.speech_language.code();
+        let rules=if self.st.cfg.on(Feature::Vocabulary){self.st.cfg.tools.extras.words.clone()}else{vec![]};
+        match speech::start(job, Arc::new(move |e| {
+            let msg=match e {
+                Event::Text(raw) if !rules.is_empty() => {
+                    let text=substitute(&rules,lang,&raw);
+                    if raw==text { Signal::Event(Event::Text(raw)) }else{ Signal::Corrected(raw,text) }
+                }
+                other=>Signal::Event(other),
+            };
+            post(ResultMsg::Speech(id,msg))
+        })) {
             Ok(j) => s.job = Some(j),
             Err(e) => {
                 s.phase = Phase::Idle;
@@ -143,6 +193,10 @@ impl App {
         let s = &mut self.st.extra.speech;
         let mut changed = true;
         match signal {
+            Signal::Corrected(raw,text)=>{
+                s.job=None;s.live.clear();s.phase=Phase::Idle;
+                if self.st.cfg.on(Feature::Vocabulary){s.text=text;s.alternative=Some(raw)}else{s.text=raw}
+            }
             Signal::Picked(path) => {
                 if s.phase != Phase::Choosing {
                     return;
@@ -200,6 +254,25 @@ impl App {
             return;
         }
         match b {
+            Button::Original => {
+                if let Some(other)=s.alternative.as_mut(){std::mem::swap(&mut s.text,other);s.original=!s.original;s.copied=false;s.trail.clear();}
+            }
+            Button::Learn(n) if self.st.cfg.on(Feature::Vocabulary)=>{
+                if s.editing.is_none(){
+                    self.st.drafts.remove(&Field::WordFrom);self.st.drafts.remove(&Field::WordTo);
+                }
+                s.editing=Some(n);
+            }
+            Button::Choose(a,b)=>{
+                let original=if s.original{&s.text}else{s.alternative.as_ref().unwrap_or(&s.text)};
+                if let Some(word)=original.get(a..b).map(str::to_owned) {
+                    let prev=self.st.draft(Field::WordFrom);
+                    let value=if prev.is_empty(){word}else{format!("{prev} {word}")};
+                    self.st.drafts.insert(Field::WordFrom,lunet_core::edit::TextBox::new(&value));
+                    self.set_field(Some(Field::WordTo));
+                }
+            }
+            Button::Done=>{s.editing=None; self.set_field(None); }
             Button::Download if !s.ready => self.speech_begin(Command::Download(self.st.cfg.tools.speech_language)),
             Button::Confirm => s.phase = Phase::Confirm,
             Button::Remove if s.phase == Phase::Confirm => self.speech_begin(Command::Remove(self.st.cfg.tools.speech_language)),
@@ -306,6 +379,7 @@ pub fn wave(ui: &Ui, r: Rect, s: &Status, scale: f32) {
 }
 pub fn height(st: &crate::state::State) -> f32 {
     let s = &st.extra.speech;
+    if s.editing.is_some(){return 286.}
     if !s.text.is_empty() {
         252.
     } else if matches!(s.phase, Phase::Languages(_)) {
@@ -338,6 +412,27 @@ pub fn body(ui: &mut Ui) {
     let mut a = ui.p.area().inset(1., 1.);
     let buttons = a.cut_bottom(37.);
     a.cut_bottom(10.);
+    if let Some(page)=s.editing{
+        let original=if s.original{&s.text}else{s.alternative.as_ref().unwrap_or(&s.text)};
+        let parts:Vec<_>=original.split(|c:char|c.is_whitespace()||",.:;!?()".contains(c)).filter(|w|!w.is_empty()).skip(page*9).take(10).collect();
+        let mut nav=a.cut_top(30.);
+        if parts.len()>9 {ui.icon_button(nav.cut_right(30.),g::RIGHT,tr("Next"),button(Button::Learn(page+1)));}
+        if page>0 {ui.icon_button(nav.cut_right(30.),g::LEFT,tr("Previous"),button(Button::Learn(page-1)));}
+        ui.text(tr("Personal dictation dictionary"),nav,13.,600,c.text);
+        for chunk in parts[..parts.len().min(9)].chunks(3) {
+            let cols=a.cut_top(36.).inset(0.,2.).columns(3,6.);
+            for (i,&word) in chunk.iter().enumerate(){
+                let start=word.as_ptr() as usize - original.as_ptr() as usize;
+                ui.button(cols[i],None,word,Kind::Normal,button(Button::Choose(start,start+word.len()))).tip=Some(word.to_string());
+            }
+        }
+        ui.field(a.cut_bottom(38.).inset(0.,2.),Field::WordTo,tr("Replace with"),None,13.);
+        ui.field(a.cut_bottom(38.).inset(0.,2.),Field::WordFrom,tr("Recognised phrase"),None,13.);
+        let cols=buttons.columns(2,8.);
+        ui.button(cols[0],None,tr("Back"),Kind::Normal,button(Button::Done));
+        ui.button(cols[1],None,tr("Save"),Kind::Primary,crate::extras::act(crate::extras::Command::SaveWord));
+        return
+    }
     if let Phase::Languages(page)=s.phase {
         let pages=SpeechLanguage::ALL.chunks(12);
         let total=pages.len();
@@ -405,6 +500,13 @@ pub fn body(ui: &mut Ui) {
             ui.center(&(s.trail.len() + 1).to_string(), head.cut_right(42.), 12., 500, c.dim);
             if pos != 0 {
                 ui.icon_button(head.cut_right(28.), g::LEFT, tr("Previous"), button(Button::Page(0)));
+            }
+        }
+        if ui.st.on(Feature::Vocabulary){
+            ui.icon_button(head.cut_right(32.),g::EDIT,tr("Personal dictation dictionary"),button(Button::Learn(0))).tip=Some(tr("Personal dictation dictionary").into());
+            if s.alternative.is_some(){
+                let label=if s.original{tr("Apply")}else{tr("Original")};
+                ui.button(head.cut_right(90.).inset(3.,1.),None,label,Kind::Normal,button(Button::Original));
             }
         }
         ui.text(tr("Transcript"), head.inset(4., 0.), 13., 600, c.dim);

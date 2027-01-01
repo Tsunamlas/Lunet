@@ -152,7 +152,7 @@ pub fn dropped(d: HDROP) -> Vec<String> {
 }
 
 /// A device-independent bitmap. GDI converts every variant for us.
-fn dib(b: &[u8]) -> Option<Pixels> {
+pub fn dib(b: &[u8]) -> Option<Pixels> {
     unsafe {
         if b.len() < size_of::<BITMAPINFOHEADER>() {
             return None;

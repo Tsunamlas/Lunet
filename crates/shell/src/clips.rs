@@ -496,7 +496,11 @@ impl App {
     pub fn take_out(&mut self, id: u64, scale: f32, stack: bool) {
         let Some(item) = self.st.stash.get(id).cloned() else { return };
         let Some(payload) = (if stack { self.stack_payload(id) } else { self.chosen_clip(id) }) else { return };
-        let load = match &payload {
+        self.carry_item(&item,&payload,scale);
+    }
+    pub fn carry_item(&mut self,item:&lunet_core::stash::StashItem,payload:&StashKind,scale:f32){
+        let id=item.id;
+        let load = match payload {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),
             StashKind::Image(p) => Load::Files(vec![p.clone()]),
@@ -520,7 +524,7 @@ impl App {
                     p.stroke(a, 12.0, 1.0, st.pal.line);
                 }
                 None => {
-                    let mut ui = Ui::new(p, st, crate::ui::Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor, w, h });
+                    let mut ui = Ui::new(p, st, crate::ui::Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor, w, h });
                     let c = ui.c;
                     ui.p.fill(a, 13.0, if c.dark { lunet_core::color::rgb(0x26262b) } else { lunet_core::color::rgb(0xf6f6f8) });
                     let mut r = a.inset(7.0, 7.0);
@@ -532,7 +536,7 @@ impl App {
             }
             if let Load::Files(files) = &load {
                 if files.len() > 1 {
-                    let ui = Ui::new(p, st, crate::ui::Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor, w, h });
+                    let ui = Ui::new(p, st, crate::ui::Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor, w, h });
                     let badge = rect(a.right()-38.0,4.0,34.0,24.0);
                     ui.p.fill(badge,12.0,ui.c.accent);
                     ui.center(&files.len().to_string(),badge,12.0,600,ui.c.on_accent);

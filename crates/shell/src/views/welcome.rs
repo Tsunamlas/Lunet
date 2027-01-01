@@ -12,12 +12,24 @@ pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(34.0, 30.0);
     let mut foot = a.cut_bottom(40.0);
-    for i in 0..3u8 {
+    for i in 0..if step==3 {0}else{3u8} {
         let on = i == step;
         ui.p.fill(rect(foot.x + i as f32 * 14.0 + if i > step { 14.0 } else { 0.0 }, foot.cy() - 3.5, if on { 21.0 } else { 7.0 }, 7.0), 3.5, if on { c.accent } else { c.track });
     }
     let next = foot.cut_right(140.0);
     match step {
+        3 => {
+            use crate::extras::{act,Command};
+            mark(ui, rect(a.x,a.y,44.,44.));
+            a.cut_top(62.);
+            ui.text(tr("Try Lunet"), a.cut_top(36.), 24., 600, c.text);
+            let h = ui.para(tr("Keep the Windows taskbar and shortcuts while you explore."), a, 13.5, c.dim);
+            a.cut_top(h + 21.);
+            ui.button(a.cut_top(46.),Some(g::WINDOW),tr("Try alongside Windows"),Kind::Primary,act(Command::Trial(true)));
+            a.cut_top(12.);
+            ui.button(a.cut_top(46.),Some(g::SETTINGS),tr("Configure"),Kind::Normal,act(Command::Trial(false)));
+            ui.button(next,None,tr("Quit"),Kind::Quiet,Act::Quit);
+        }
         0 => {
             mark(ui, rect(a.x, a.y, 44.0, 44.0));
             a.cut_top(62.0);

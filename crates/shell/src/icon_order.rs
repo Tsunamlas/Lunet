@@ -247,6 +247,7 @@ impl App {
         if !commit || (d.from == d.to && d.anchor == d.original_anchor) {
             return;
         }
+        self.begin_layout();
         if d.apps {
             let mut special = self.st.cfg.tools.system_slots.clone();
             for name in [START, SETTINGS, MORE] {
@@ -282,6 +283,7 @@ impl App {
                 c.tools.icon_anchors.retain(|key, _| order.contains(key));
             });
         }
+        self.end_layout();
     }
 }
 

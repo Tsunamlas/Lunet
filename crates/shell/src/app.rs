@@ -36,6 +36,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Pinned,
+    Digest,
+    Budget,
+    UnderBar,
     Workspaces, Metrics, Discord, IconSlide, VoiceFocus, VoiceClick, VoiceUnlock,
     KeyboardLanguage, LayoutSettled,
     Minute,
@@ -76,6 +80,9 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    SwitchPointer,
+    ShelfMotion,
+    ShelfSave,
     Apps,
     Files,
     Towns,
@@ -130,7 +137,7 @@ pub struct Unsaved {
 struct Passing {
     /// Who had the keyboard at the start, and who gets it back if nothing comes.
     holder: isize,
-    before: isize,
+    pub(crate) before: isize,
     /// The windows that were open then.
     known: Vec<isize>,
 }
@@ -202,6 +209,7 @@ pub struct App {
     pub drag_restore: Option<isize>,
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
+    pub switch_pointer: Option<win::SwitchPointer>,
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
@@ -299,6 +307,8 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.extra.more.trial=run.trial;
+        st.extra.more.guarded=!run.trial;
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -348,6 +358,7 @@ impl App {
             drag_restore: None,
             last: (0, 0),
             switch_cursor: None,
+            switch_pointer: None,
             key_used: false,
             turned: 0,
             folder_wheel: 0,
@@ -435,7 +446,7 @@ impl App {
         a.after(Tick::Trim, 7000);
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
-            a.open(What::Welcome(0), None, None);
+            a.open(What::Welcome(if run.trial {3}else{0}), None, None);
         }
         Ok(a)
     }
@@ -471,7 +482,7 @@ impl App {
         const BATCH: u64 = 192;
         while !self.quit {
             use crate::diagnostics::activity::{self, Task};
-            let profiling = self.st.on(lunet_core::tools::Feature::Diagnostics);
+            let profiling = self.st.profiling();
             let start=profiling.then(Instant::now);
             let next = self.settle();
             if let Some(t)=start {
@@ -556,8 +567,26 @@ impl App {
     }
 
     /// Repaint what changed and find out when something happens next.
+    pub fn can_shake(&self) -> bool {
+        !self.run.hands_off && !self.run.trial && !self.game && self.shown.shelf.is_none()
+            && self.st.can_shelve() && !self.st.cfg.tools.extras.disable_shake
+    }
     fn settle(&mut self) -> Option<Instant> {
+        if !self.st.can_shelve(){self.hide_shelf();}
+        if self.panel()!=Some(&What::Settings(Page::Home)) || !self.st.can_shelve() || self.st.cfg.tools.extras.disable_shelf_key {
+            self.st.extra.more.recording_shelf=false;
+        }
+        if self.switch_pointer.is_some() && self.panel() != Some(&What::Switcher) {
+            self.switch_pointer = None;
+            self.cancel(Tick::SwitchPointer);
+        }
+        self.shelf_layout();
+        crate::drop::ACCEPT_IMAGES.set(self.shown.shelf.is_some() && self.st.shelf_on(crate::extras::shelf::BROWSER));
+        crate::gap::listen_shake(if self.can_shake() { self.host } else { 0 });
+        self.sync_pass(self.host);
         self.sync_privacy();
+        self.sync_digest();
+        self.sync_pin();
         self.follow_toast();
         if self.dirty != 0 {
             self.aside();
@@ -913,7 +942,7 @@ impl App {
             Tick::ExplorerReady => {
                 if self.waiting_for_explorer.is_some() { self.attach_taskbar(); }
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => if !self.run.trial { taskbar::cover_again() },
             Tick::VoiceUnlock => self.st.extra.voice.foreground = None,
             Tick::VoiceFocus => {
                 if self.panel() == Some(&What::Deck(crate::views::deck::Deck::Discord)) && !self.run.hands_off {
@@ -954,6 +983,30 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::ShelfSave=>self.save_contents(),
+            Tick::ShelfMotion=>{
+                if self.shown.shelf.is_some(){
+                    self.dirty|=topic::VIEW;
+                    if self.st.extra.more.shelf.anim()<1. {self.after(Tick::ShelfMotion,16);}
+                }
+            }
+            Tick::SwitchPointer => {
+                if self.panel() != Some(&What::Switcher) { return; }
+                let Some(mut guard) = self.switch_pointer.take() else { return };
+                let front = wins::foreground();
+                if front == guard.source && guard.retries < 2 && front != guard.owner {
+                    win::focus(guard.owner);
+                }
+                if wins::foreground() == guard.owner {
+                    if guard.retries == 0 || win::cursor_confined() || win::cursor_hidden() {
+                        guard.reveal();
+                    }
+                } else if guard.retries >= 2 || front != guard.source { return; }
+                guard.retries = guard.retries.saturating_add(1);
+                let delay = match guard.retries { 1 => 40, 2 => 90, _ => 240 };
+                self.switch_pointer = Some(guard);
+                self.after(Tick::SwitchPointer, delay);
+            }
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -1048,6 +1101,10 @@ impl App {
             }
             Tick::Discord => self.request_voice(None),
             Tick::VoiceClick => self.finish_voice_click(),
+            Tick::UnderBar=>self.check_pass(),
+            Tick::Digest=>self.finish_digest(),
+            Tick::Budget => self.pending_budgets(),
+            Tick::Pinned=>self.check_pin(),
             Tick::Metrics => self.sample_performance(),
             Tick::Workspaces => self.arrange_workspace(),
             Tick::TrayClick => {
@@ -1065,6 +1122,7 @@ impl App {
 
     fn event(&mut self, e: Ev) {
         match e {
+            Ev::Pinned(h,open)=>self.pin_event(h,open),
             Ev::Active(h, on) => {
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
@@ -1118,6 +1176,21 @@ impl App {
                     self.wallpaper();
                 }
                 self.after(Tick::Display, 400);
+            }
+            Ev::UnderBar=>self.start_pass(self.here()),
+            Ev::FileShelf => {
+                if self.st.can_shelve() && !self.st.cfg.tools.extras.disable_shelf_key && !self.run.trial && !self.run.hands_off {
+                    if self.st.extra.more.recording_shelf {self.st.extra.more.recording_shelf=false;self.dirty|=topic::VIEW;}
+                    else if self.shown.shelf.is_some(){self.hide_shelf();}
+                    else{
+                        let monitor=self.here();
+                        self.close(false);
+                        self.show_shelf(monitor,None);
+                        if let Some(h)=self.shown.shelf.as_ref().and_then(|p|self.screen(p.monitor)).map(|s|s.input){
+                            if wins::foreground()!=h{self.before=wins::foreground();win::focus(h);}
+                        }
+                    }
+                }
             }
             Ev::Composition => self.after(Tick::RestoreDesktop, 120),
             Ev::Display => {
@@ -1175,8 +1248,13 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
-            Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drop(h, files, text,x,y,pic) => self.dropped(h, files, text,x,y,pic),
+            Ev::ShelfResult(failed)=>{
+                if failed{self.say(tr("File shelf"),tr("Error"));}
+                self.st.extra.more.shelf.check();
+                self.dirty|=topic::VIEW;
+            }
+            Ev::Drag(h, at,files) => self.dragged(h, at,files),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -1338,6 +1416,9 @@ impl App {
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
+                    if st.on(lunet_core::tools::Feature::Mixes) && matches!(self.shown.panel.as_ref().map(|p|&p.what),Some(What::Settings(Page::Tray))){
+                        self.dirty|=topic::VIEW;
+                    }
                     st.sound = s;
                     self.refresh_speaker_tip();
                     self.dirty |= topic::SOUND;
@@ -1580,6 +1661,8 @@ impl App {
             }
             Msg::Lifetime(provider, value) => {
                 st.lifetime.cache(provider).finish(value);
+                if st.lifetime.data(provider).budget_pending { self.after(Tick::Budget, 0); }
+                self.budget_notice(provider);
                 self.dirty |= topic::LIMITS;
             }
             Msg::Dollar(value) => {
@@ -1606,6 +1689,7 @@ impl App {
                     if st.codex_jobs > 0 { st.codex_done = None; }
                     self.dirty |= topic::LIMITS;
                 }
+                let mut budget_event=self.limit_reader.completed.is_some();
                 if let Some(at) = self.limit_reader.completed.take() {
                     st.extra.codex_finished = Some(at);
                     self.dirty |= topic::LIMITS;
@@ -1624,6 +1708,7 @@ impl App {
                     self.used_up.retain(|(id, _, _), _| id != "codex");
                 }
                 if st.accounts != accounts || st.found != found {
+                    budget_event=true;
                     if let Some(p)=accounts.iter().find(|p|p.id=="codex"){
                         crate::views::widgets::observe_limits(&mut st.limit_samples,p);
                     }
@@ -1635,6 +1720,7 @@ impl App {
                         self.refresh_spend(false);
                     }
                 }
+                if budget_event { self.refresh_budgets(false); }
                 self.limits();
             }
             Msg::Release(a) => self.newest(a),
@@ -1782,7 +1868,12 @@ impl App {
     }
 
     fn monitors(&self) -> Vec<util::Monitor> {
-        let all = util::monitors();
+        let mut all = util::monitors();
+        if self.run.trial && !self.run.hands_off {
+            for m in &mut all{
+                if let Some(bounds)=taskbar::work_area(m.id){crate::extras::trial_bounds(m,bounds);}
+            }
+        }
         match self.run.screens {
             0 if self.st.cfg.bar.all_screens => all,
             0 => all.into_iter().take(1).collect(),
@@ -1866,6 +1957,7 @@ impl App {
         }
     }
     pub fn start_over(&mut self) {
+        let shelf=self.shown.shelf.take().map(|p|p.monitor);
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
@@ -1886,6 +1978,7 @@ impl App {
                 taskbar::give_back(Duration::ZERO);
             }
         }
+        if let Some(m)=shelf {self.show_shelf(m,None);}
         self.wallpaper();
         self.look_around();
     }
@@ -1919,7 +2012,7 @@ impl App {
     }
     // Keep scheduler COM calls off the render thread and out of the startup path.
     pub fn startup_mode(&mut self, change: Option<crate::install::startup::Startup>) {
-        if self.changing_startup { return; }
+        if self.changing_startup || (self.run.trial && change.is_some()) { return; }
         self.startup_generation = self.startup_generation.wrapping_add(1);
         self.changing_startup = change.is_some();
         let generation = self.startup_generation;
@@ -2192,7 +2285,8 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
-            self.screens[n].keep_off(&self.st, full);
+            let pass=self.st.passing(id);
+            self.screens[n].keep_off(&self.st, full||pass);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -2212,9 +2306,10 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu || (!full && self.status_news()),
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id) || self.shown.shelf.as_ref().is_some_and(|p|p.monitor==id),
                 news: pointed || shot || self.news(full),
             });
+            let side=if pass{Side::Gone}else{side};
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
@@ -2329,6 +2424,7 @@ impl App {
             what = What::Settings(Page::Privacy);
         }
         if what != What::Deck(crate::views::deck::Deck::Speech) { self.st.extra.speech.leave(); }
+        if !matches!(what,What::Settings(Page::Look)){self.st.extra.more.comparison=None;}
         if what != What::Deck(crate::views::deck::Deck::Picture) {
             self.st.extra.pictures.editor = None;
         }
@@ -2404,7 +2500,7 @@ impl App {
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
-        if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
+        if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined() || win::cursor_hidden()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
@@ -2413,8 +2509,12 @@ impl App {
                     }
                     win::focus(h);
                 }
-                if switcher && wins::foreground() == h {
-                    win::release_cursor();
+                if switcher {
+                    win::shelf_cursor(None);
+                    let mut guard = win::SwitchPointer::new(h, front);
+                    if wins::foreground() == h { guard.reveal(); }
+                    self.switch_pointer = Some(guard);
+                    self.after(Tick::SwitchPointer, 16);
                     self.switch_cursor = Some(self.pointer());
                 }
             }
@@ -2429,10 +2529,15 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        if matches!(w,What::Deck(crate::views::deck::Deck::Digest)){
+            self.hide_digest_toast();self.st.extra.more.digest.group=None;
+        }
+        if matches!(w,What::Deck(crate::views::deck::Deck::Shelf)){self.st.extra.more.shelf.check();}
         if matches!(w, What::Welcome(_)) { self.startup_mode(None); }
         self.st.mixer = false;
         if matches!(w, What::Deck(crate::views::deck::Deck::Speech)) { self.st.extra.speech.check(self.st.cfg.tools.speech_language); }
-        let watch = matches!(w, What::Quick(Quick::Sound) | What::Deck(crate::views::deck::Deck::Discord));
+        let watch = matches!(w, What::Quick(Quick::Sound) | What::Deck(crate::views::deck::Deck::Discord))
+            || matches!(w,What::Settings(Page::Tray))&&self.st.on(lunet_core::tools::Feature::Mixes);
         if matches!(w, What::Deck(crate::views::deck::Deck::Discord)) {
             self.later(Tick::Discord, 0);
         }
@@ -2516,6 +2621,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.extra.more.comparison=None;
         self.widget_click = None;
         self.cancel(Tick::WidgetClick);
         self.clear_tray_menu();
@@ -2537,7 +2643,7 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
-        if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
+        if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed && !self.run.trial {
             self.set(|c| c.general.welcomed = true);
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
@@ -2611,6 +2717,7 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                self.prune_digest();
                 if self.st.toast.as_ref().is_some_and(|t| t.note.id != 0 &&
                     !self.st.notes.iter().any(|n| n.arrival() == t.note.arrival() && n.aumid == t.note.aumid)) {
                     self.st.toast = None;
@@ -2622,7 +2729,7 @@ impl App {
                 let mut fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 fresh.sort_by_key(notify::Note::arrival);
                 for n in fresh {
-                    self.toast(n);
+                    if self.collecting(){self.record_digest(&n);}else{self.toast(n);}
                 }
             }
         }
@@ -3031,6 +3138,7 @@ impl App {
         if was == now {
             return;
         }
+        self.extras_changed(&was,&now);
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
         if was.tools.altsnap != now.tools.altsnap { self.sync_alt_snap(); }
@@ -3233,6 +3341,12 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        if self.waiting(Tick::ShelfSave){self.save_contents();}
+        self.clean_shelf_images();
+        crate::gap::listen_shake(0);
+        self.unpin();
+        self.leave_mode();
+        self.finish_mixes();
         self.st.extra.speech.clear();
         self.st.extra.alt=None;
         self.screen_time();

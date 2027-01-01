@@ -107,6 +107,12 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.text(title, head, size, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
+    if !finding && p==Page::Look {
+        if let Some(compare)=&ui.st.extra.more.comparison {
+            compare.draw(ui,a);
+            return;
+        }
+    }
     let h = if finding {
         (find(ui,a.w).len() as f32 * HIT_H).max(124.)
     } else {
@@ -130,11 +136,15 @@ pub fn body(ui: &mut Ui, p: Page) {
             let mut q=r.inset(16.,0.);
             ui.p.icon(glyph,q.cut_left(24.),17.,ui.c.accent);
             q.cut_left(12.);
+            let switch=hit.feature.map(|f|(q.cut_right(62.).center(56.,40.),f));
             ui.p.icon(g::RIGHT,q.cut_right(16.),11.,ui.c.dim);
             let caption=if hit.section.is_empty() || hit.section==section {section.to_owned()} else {format!("{section}  ›  {}",hit.section)};
             ui.text(&hit.title,rect(q.x,q.y+7.,q.w,21.),13.5,600,ui.c.text);
             ui.text(&caption,rect(q.x,q.y+29.,q.w,18.),12.,400,ui.c.dim);
             ui.spot(r,&hit.title,9.,Act::FindSetting(hit.page,hit.y,hit.title.clone())).detail=caption;
+            if let Some((target,f))=switch{
+                ui.toggle(target,7.,10.,ui.st.on(f),&hit.title,crate::tools::action(crate::tools::Action::Feature(f)));
+            }
         }
         return;
     }
@@ -149,8 +159,8 @@ struct List<'u, 'a, 'p> {
 }
 
 const HIT_H:f32=60.;
-struct Hit { page:Page, section:String, title:String, y:f32, rank:u8 }
-struct Index { page:Page, section:String, tags:String, query:String, hits:Vec<Hit> }
+struct Hit { page:Page, section:String, title:String, y:f32, rank:u8,feature:Option<lunet_core::tools::Feature> }
+struct Index { page:Page, section:String, tags:String, query:String, hits:Vec<Hit>,feature:Option<lunet_core::tools::Feature> }
 
 fn normalize(s:&str)->String {
     s.to_lowercase().replace(['’','\'','ʼ'], "").split_whitespace().collect::<Vec<_>>().join(" ")
@@ -187,7 +197,7 @@ fn settings_matches_names_options_and_keywords() {
 fn find(ui:&mut Ui,width:f32)->Vec<Hit> {
     let query=normalize(ui.st.draft(Field::SettingsQuery));
     if query.is_empty() { return vec![]; }
-    let mut l=List {ui,a:Rect::default(),dry:true,index:Some(Index {page:Page::General,section:String::new(),tags:String::new(),query,hits:vec![]})};
+    let mut l=List {ui,a:Rect::default(),dry:true,index:Some(Index {page:Page::General,section:String::new(),tags:String::new(),query,hits:vec![],feature:None})};
     for p in Page::ALL {
         l.a=rect(0.,0.,width,1e5);
         let idx=l.index.as_mut().unwrap();
@@ -230,8 +240,11 @@ impl List<'_, '_, '_> {
         if let Some(idx)=&mut self.index {
             let context=format!("{} {} {sub} {}",page(idx.page).1,idx.section,idx.tags);
             idx.tags.clear();
-            if let Some(rank)=rank(&idx.query,title,&context) {
-                idx.hits.push(Hit { page:idx.page,section:idx.section.clone(),title:title.into(),y,rank });
+            let release=idx.query==crate::extras::VERSION;
+            let feature=idx.feature.take().filter(|_|release);
+            let relevance=if release{feature.map(|_|0)}else{rank(&idx.query,title,&context)};
+            if let Some(rank)=relevance {
+                idx.hits.push(Hit { page:idx.page,section:idx.section.clone(),title:title.into(),y,rank,feature });
             }
         }
         if self.dry {
@@ -344,12 +357,14 @@ pub fn island_name(i: Island) -> &'static str {
 }
 
 mod tools;
+mod extras;
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     match p {
         Page::General => {
             l.section(tr("Basics"));
+            l.button(tr("See what is new"),"",crate::extras::VERSION,crate::extras::act(crate::extras::Command::ShowNew));
             let all = lunet_core::i18n::locales();
             let label = lunet_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
             let widest = all.iter().map(|l| l.name()).chain([tr("Auto")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
@@ -887,6 +902,7 @@ fn rows(l: &mut List, p: Page) {
         }
     }
     if p!=Page::Feeds{tools::controls(l,p);}
+    extras::controls(l,p);
 }
 
 /// Limits from anywhere, in the format of `usage::own`.

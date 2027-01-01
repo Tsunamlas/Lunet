@@ -77,6 +77,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     };
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Shelf(key)=>{
+            use crate::extras::{act,Command,shelf::*};
+            let mut v=Vec::new();
+            let action=|op|act(Command::ShelfDo(op,key.clone()));
+            if st.shelf_on(PREVIEW)&&key.is_some(){v.push(i(g::SEARCH,tr(OPTIONS[PREVIEW]),action(Op::Preview)));}
+            if st.shelf_on(PASTE){v.push(i(g::ADD,tr("Paste"),action(Op::Paste)));}
+            if !key.as_ref().is_some_and(|s|s.starts_with('\0')) {
+                if st.shelf_on(OPS){
+                    v.push(i(g::FILE,tr("Copy to folder"),action(Op::Copy)));
+                    v.push(i(g::FOLDER,tr("Move to folder"),action(Op::Move)));
+                    v.push(i(g::LINK,tr("Create shortcut"),action(Op::Link)));
+                }
+                if st.shelf_on(ZIP){v.push(i(g::FOLDER,tr(OPTIONS[ZIP]),action(Op::Zip)));}
+            } else {v.push(i(g::FILE,tr("Copy"),action(Op::CopyText)));}
+            if let Some(path)=key{v.push(i(g::CLOSE,tr("Remove"),act(Command::RemoveShelf(path.clone()))));}
+            v
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -176,9 +193,22 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
         Menu::SettingsBackdrop(_) => vec![], // custom controls below
+        Menu::Modes=>{
+            use crate::extras::{Command,act,modes};
+            let mut v=vec![i(g::LEFT,tr("Mode"),Act::Open(What::Menu(Menu::Bar))),None];
+            let current=st.extra.more.scene.index;
+            v.push(i(if current.is_none(){g::CHECK}else{NONE},tr("Off"),act(Command::Mode(None))));
+            for (n,name) in modes().into_iter().enumerate(){
+                v.push(i(if current==Some(n){g::CHECK}else{NONE},name,act(Command::Mode(Some(n)))));
+            }
+            v
+        }
         Menu::Widgets => {
             use lunet_core::config::Island;
             let mut v = vec![i(g::LEFT, tr("Widgets"), Act::Open(What::Menu(Menu::Bar))), None];
+            if st.on(lunet_core::tools::Feature::Collapse){
+                if let Some((_,open))=super::bar::whole(st,Island::Pill){v.push(i(g::VOLUME[3],tr("Player"),open));}
+            }
             for (glyph, widget) in [
                 (g::CPU, Island::Cpu), (g::MEMORY, Island::Memory), (g::DISK, Island::Disk),
                 (g::NETWORK, Island::Network), (g::BOLT, Island::Ai), (g::CLOCK, Island::ScreenTime),
@@ -199,7 +229,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar => {
             let mut v = vec![];
+            use crate::extras::{act,Command};
+            if st.extra.more.trial{
+                v.push(i(g::WINDOW,tr("Exit trial"),act(Command::Trial(false))));
+            }
+            for redo in [false,true] {
+                if st.extra.more.moves.can(redo) {
+                    v.push(i(if redo{g::RIGHT}else{g::LEFT}, if redo{tr("Redo")}else{tr("Undo")},act(Command::Undo(redo))));
+                }
+            }
             if !st.cfg.bar.continuous {
+                if st.on(lunet_core::tools::Feature::UnderBar){
+                    v.push(i(g::WINDOW,tr("Click beneath the bar"),act(Command::UnderBar)));
+                }
                 let action = space(None).or_else(|| i(g::WINDOW, tr("Reserve space"), Act::Open(What::Settings(Page::Look))));
                 v.extend([action, None]);
             }
@@ -207,7 +249,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 v.extend([i(g::DOWNLOAD, tr("Update Lunet"), Act::Open(What::Update)), None]);
             }
             v.push(i(g::VOLUME[3], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))));
+            if st.on(lunet_core::tools::Feature::Scenes){
+                let current=st.extra.more.scene.index.and_then(|i|crate::extras::modes().get(i).copied());
+                v.push(i(g::WINDOW,current.unwrap_or(tr("Mode")),Act::Open(What::Menu(Menu::Modes))));
+            }
             v.push(i(g::CPU, tr("Widgets"), Act::Open(What::Menu(Menu::Widgets))));
+            if st.can_shelve(){v.push(i(g::FOLDER,tr("File shelf"),super::deck::Deck::Shelf.open()));}
+            if st.digest_enabled() && st.extra.more.digest.len()>0{v.push(i(g::CLOCK,tr("While you were away"),super::deck::Deck::Digest.open()));}
             v.extend([
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
@@ -368,17 +416,17 @@ fn space_menu_toggles_the_app_under_the_bar_or_the_clicked_icon_only() {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let child = column_size(st,sh,ctx,m);
-    if matches!(m, Menu::Widgets) {
+    if matches!(m, Menu::Widgets|Menu::Modes) {
         let main = column_size(st,sh,ctx,&Menu::Bar);
         let width = main.0 + child.0;
         if width <= ctx.w - 2.0 * crate::layout::MARGIN { return (width, main.1.max(child.1)); }
     }
     child
 }
-fn row_height(ctx: Ctx, m: &Menu) -> f32 {
+fn row_height(ctx: Ctx, m: &Menu, count:usize) -> f32 {
     if matches!(m, Menu::Bar) {
-        // Seven commands plus an update and a per-app reservation.
-        ((ctx.h - 96.0 - 14.0 - 4.0 * GAP) / 9.0).floor().clamp(21., ROW)
+        // Fit optional commands on small displays, including a two-column submenu.
+        ((ctx.h - 96.0 - 14.0 - 4.0 * GAP) / count.max(1) as f32).floor().clamp(21., ROW)
     } else if matches!(m, Menu::NoticeSounds) {
         ((ctx.h - 96.0) / lunet_core::config::NoticeSound::ALL.len() as f32).floor().clamp(21., ROW)
     } else { ROW }
@@ -392,13 +440,13 @@ pub fn column_size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + if matches!(m, Menu::Bar) { 78.0 } else { 68.0 }, v.iter().map(|i| if i.is_some() { row_height(ctx,m) } else { GAP }).sum::<f32>() + 14.0)
+    (w.ceil() + if matches!(m, Menu::Bar) { 78.0 } else { 68.0 }, v.iter().map(|i| if i.is_some() { row_height(ctx,m,v.len()) } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut area = ui.p.area();
-    if matches!(m, Menu::Widgets) {
+    if matches!(m, Menu::Widgets|Menu::Modes) {
         let main = column_size(ui.st,ui.p.shared(),ui.ctx,&Menu::Bar);
         if area.w > main.0 + 80.0 {
             let left = ui.st.submenu_left;
@@ -528,13 +576,15 @@ fn backdrop(ui: &mut Ui, area: lunet_core::Rect, n: usize, back: Act) {
 fn column(ui: &mut Ui, m:&Menu, area:lunet_core::Rect, selected:Option<&Menu>) {
     let c = ui.c;
     let mut a = area.inset(7.0,7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    let entries=items(ui.st,ui.ctx.monitor,m);
+    let height=row_height(ui.ctx,m,entries.len());
+    for i in entries {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(row_height(ui.ctx,m));
+        let r = a.cut_top(height);
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
@@ -542,7 +592,7 @@ fn column(ui: &mut Ui, m:&Menu, area:lunet_core::Rect, selected:Option<&Menu>) {
         if matches!(&i.act,Act::Open(What::Menu(child)) if selected == Some(child)) {
             ui.p.fill(r,7.0,c.accent.alpha(0.18));
         }
-        let submenu = matches!(i.act, Act::Open(What::Menu(Menu::Widgets)));
+        let submenu = matches!(i.act, Act::Open(What::Menu(Menu::Widgets|Menu::Modes)));
         if submenu {
             ui.p.icon(g::RIGHT, rect(r.right() - 24.0, r.y, 18.0, r.h), 10.0, c.dim);
         }
@@ -559,5 +609,20 @@ fn column(ui: &mut Ui, m:&Menu, area:lunet_core::Rect, selected:Option<&Menu>) {
         q.cut_left(12.0);
         if submenu { q.cut_right(21.0); }
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[test]
+fn shelf_menu_respects_individual_controls(){
+    use crate::extras::shelf::*;
+    use lunet_platform::util::SystemLook;
+    let look=SystemLook{dark:true,transparency:true,animations:true,h24:true,language:"en",accent:None};
+    let mut st=State::new(Default::default(),look);
+    let target=Menu::Shelf(Some(r"C:\example.png".into()));
+    let count=|st:&State|items(st,1,&target).into_iter().flatten().count();
+    assert_eq!(count(&st),7);
+    for (id,n) in [(OPS,4),(PASTE,3),(PREVIEW,2),(ZIP,1)] {
+        st.cfg.tools.extras.shelf_options.insert(OPTIONS[id].into());
+        assert_eq!(count(&st),n);
     }
 }

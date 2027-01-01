@@ -30,6 +30,9 @@ use windows::Win32::System::WinRT::*;
 /// `what out.png [light] [en|pl|uk|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
+    if args.len() < 2 {
+        return Err(windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, "Usage: --render VIEW OUTPUT.png [OPTIONS]"));
+    }
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
@@ -39,6 +42,11 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(lunet_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        if args.first().is_some_and(|a|a=="theme-card") {
+            let theme=lunet_core::tools::ThemeFile::capture(&Config::default(),String::new());
+            let pixels=crate::extras::card::paint(&gfx,&theme,!has("light"),2.)?;
+            return os::image::save_png(std::path::Path::new(&args[1]),&pixels);
+        }
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         if has("phone") {
             st.linked_phone = crate::jobs::current_phone();
@@ -297,6 +305,11 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if matches!(name,"shelf"|"shelf-list"){
+            for path in args.iter().filter_map(|s|s.strip_prefix("card=")){
+                st.extra.more.shelf.add(vec![path.into()]);
+            }
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -476,6 +489,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Brightness)
         }
         "weather" => What::Weather,
+        "shelf" | "shelf-list" => {
+            st.cfg.tools.enable(lunet_core::tools::Feature::FileShelf,true);
+            let shelf=&mut st.extra.more.shelf;
+            shelf.add_text("https://example.org".into());
+            shelf.add_text("Lunet\nFile shelf\n\nIdeas for later".into());
+            shelf.expanded=name=="shelf-list";
+            What::Deck(views::deck::Deck::Shelf)
+        }
         "hardware" => What::Deck(views::deck::Deck::Hardware),
         "workspace" => What::Deck(views::deck::Deck::Workspaces),
         "downloads" => What::Deck(views::deck::Deck::Transfers),
@@ -493,6 +514,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
+        "welcome-trial" => {st.extra.more.trial=true;What::Welcome(3)},
+        "new-settings" => {
+            st.drafts.insert(Field::SettingsQuery,TextBox::new(crate::extras::VERSION));
+            What::Settings(Page::General)
+        },
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
@@ -597,7 +623,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -757,7 +783,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, popup: Option<Island>) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: if st.cfg.bar.continuous { 1536.0 } else { 1920.0 }, h: if st.obsidian() { 864.0 } else { 1080.0 } };
+    let mut ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: if st.cfg.bar.continuous { 1536.0 } else { 1920.0 }, h: if st.obsidian() { 864.0 } else { 1080.0 } };
     let all = if list.is_empty() { layout::islands(st, sh, &mut ctx, None) } else { vec![] };
     let popup = popup.filter(|i| *i != Island::Apps || ctx.apps < st.tasks.len());
     if st.obsidian() && list.is_empty() {
@@ -853,6 +879,12 @@ fn monitor_and_power_overrides_are_reversible_and_keep_settings_scale() {
     st.cfg.tools.battery_effects = false;
     let b = os::power::Battery { percent: 55, plugged: false, charging: false, saver: false, minutes: Some(90) };
     st.battery = Some(b);
+    st.cfg.tools.on_battery_hide=vec![Island::Pill];
+    assert_eq!(st.hidden_widgets(m.id).iter().filter(|i|**i==Island::Pill).count(),2);
+    st.cfg.tools.displays.get_mut(&m.name).unwrap().hidden.clear();
+    assert!(st.hidden_widgets(m.id).contains(&Island::Pill));
+    st.cfg.tools.on_battery_hide.clear();
+    assert!(!st.hidden_widgets(m.id).contains(&Island::Pill));
     assert_eq!(st.bar_factor(m), Size::Small.factor());
     assert!(st.reduced());
     st.battery = Some(os::power::Battery { plugged: true, ..b });
@@ -878,7 +910,7 @@ fn settings_search_reaches_every_optional_feature_in_both_states() {
     };
     let gfx = Gfx::new().unwrap();
     let mut st = demo(true, None, None);
-    let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536., h: 864. };
+    let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536., h: 864. };
     for value in [false, true] {
         for f in Feature::ALL {
             st.cfg.tools.enable(f, value);
@@ -916,6 +948,23 @@ fn settings_search_reaches_every_optional_feature_in_both_states() {
         })
         .unwrap();
         assert_eq!(targets.len(), Feature::ALL.len(), "{targets:?}");
+        st.drafts.insert(Field::SettingsQuery,TextBox::new(crate::extras::VERSION));
+        gfx.offscreen(640,320,1.,|p|{
+            p.inner(rect(0.,0.,640.,1300.),|p|{
+                let mut ui=Ui::new(p,&st,ctx);
+                views::body(&mut ui,&What::Settings(Page::General));
+                let mut found=std::collections::BTreeSet::new();
+                for spot in &ui.out.spots{
+                    if let Act::Tool(crate::tools::Action::Feature(f))=spot.act{
+                        assert!(matches!(spot.role,crate::ui::Role::Toggle(v) if v==value));
+                        let top=ui.out.spots.iter().rfind(|x|x.r.contains(spot.r.cx(),spot.r.cy())).unwrap();
+                        assert!(std::ptr::eq(top,spot));
+                        assert!(found.insert(f));
+                    }
+                }
+                assert_eq!(found,crate::extras::NEW.into_iter().collect());
+            });
+        }).unwrap();
         for (f, (page, title, y)) in targets {
             st.drafts.insert(Field::SettingsQuery, TextBox::new(&title));
             gfx.offscreen(640, 240, 1., |p| {
@@ -936,7 +985,7 @@ fn weather_symbols_have_unique_transparent_silhouettes() {
     };
     let gfx = Gfx::new().unwrap();
     let st = demo(true, None, None);
-    let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536., h: 864. };
+    let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536., h: 864. };
     for size in [17u32, 19, 48] {
         let mut seen = std::collections::HashSet::new();
         for (code, day) in [(0, true), (0, false), (2, true), (2, false), (3, true), (45, true), (63, true), (71, true), (95, true)] {
@@ -960,7 +1009,7 @@ fn weather_composites_only_when_animated_and_open() {
     };
     let gfx = Gfx::new().unwrap();
     let mut st = demo(true, None, None);
-    let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536., h: 864. };
+    let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536., h: 864. };
     let feature = lunet_core::tools::Feature::Weather;
     for sky in [Sky::Rain, Sky::Snow, Sky::Cloudy, Sky::Storm, Sky::Partly, Sky::Fog, Sky::Clear] {
         st.weather.as_mut().unwrap().sky = sky;
@@ -1075,7 +1124,7 @@ fn continuous_controls_keep_their_real_actions() {
     let gfx = Gfx::new().unwrap();
     let mut video = demo(true, None, None);
     let preview = pick(&mut video, "video-preview").unwrap().remove(0);
-    let screen = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536.0, h: 864.0 };
+    let screen = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536.0, h: 864.0 };
     gfx.offscreen(256, 240, 1.0, |p| {
         let out = view(p, &video, screen, &preview, rect(0.0,0.0,256.0,240.0));
         assert!(out.thumbs.iter().any(|(id,_)| *id == 401));
@@ -1093,7 +1142,7 @@ fn continuous_controls_keep_their_real_actions() {
     st.own.clear();
     assert_eq!(st.pill(), Pill::Idle);
     st.minimized_settings = Some((Page::Look, 0.0));
-    let mut ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536.0, h: 864.0 };
+    let mut ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: 1, w: 1536.0, h: 864.0 };
     let items = layout::islands(&st, &gfx.shared, &mut ctx, None);
     assert_eq!(items.len(), st.cfg.bar.order.len());
     gfx.offscreen(1536, 64, 1.0, |p| {
@@ -1895,6 +1944,44 @@ fn continuous_controls_keep_their_real_actions() {
         o.refresh(&st, motion, &shown, views::topic::VIEW).unwrap();
         let sheet = o.surface(Slot::Sheet).unwrap();
         sheet.page.verify_text_layers(sheet.rect, monitor.scale);
+        // Exercise live shelf resizing through the compositor and input region,
+        // including a negative-origin monitor with a scaled taskbar.
+        st.cfg.tools.enable(lunet_core::tools::Feature::FileShelf,true);
+        shown.shelf=Some(Panel{what:What::Deck(crate::views::deck::Deck::Shelf),monitor:dest.id,from:anchor});
+        for (i,r) in [rect(24.,30.,380.,160.),rect(44.,78.,525.,301.),rect(16.,24.,348.,185.)].into_iter().enumerate(){
+            st.extra.more.shelf.frame=Some((dest.id,r));
+            handoff.refresh(&st,motion,&shown,if i==0{views::topic::VIEW}else{views::topic::SHEET_POSITION}).unwrap();
+            let pop=handoff.surface(Slot::Shelf).unwrap();
+            assert_eq!(pop.rect,r);
+            for (x,y) in [(r.cx(),r.y+25.),(r.right()-4.,r.cy()),(r.right()-13.,r.bottom()-13.)]{
+                assert!(matches!(handoff.hit(&st,x,y),Some((Slot::Shelf,_))),"{r:?} {scale} {x} {y}");
+                assert!(crate::extras::shelf::grip(r,x,y).is_some());
+            }
+        }
+        shown.panel=Some(Panel{what:What::Quick(crate::state::Quick::Main),monitor:dest.id,from:anchor});
+        handoff.refresh(&st,motion,&shown,views::topic::VIEW).unwrap();
+        assert!(handoff.surface(Slot::Shelf).is_some());
+        shown.panel=None;
+        handoff.refresh(&st,motion,&shown,views::topic::VIEW).unwrap();
+        assert!(handoff.surface(Slot::Shelf).is_some());
+        let extra=rect(26.,30.,190.,175.);
+        st.extra.more.shelf.frame=Some((dest.id,extra));
+        st.extra.more.shelf.add_text("separate".into());
+        st.extra.more.shelf.new_stack();
+        st.extra.more.shelf.frame=Some((dest.id,rect(260.,30.,210.,180.)));
+        st.extra.more.shelf.add_text("primary".into());
+        handoff.refresh(&st,motion,&shown,views::topic::VIEW).unwrap();
+        assert!(matches!(handoff.hit(&st,extra.cx(),extra.cy()),Some((Slot::Stack(0),_))));
+        let key=crate::extras::shelf::OPTIONS[crate::extras::shelf::MULTI];
+        st.cfg.tools.extras.shelf_options.insert(key.into());
+        handoff.refresh(&st,motion,&shown,views::topic::VIEW).unwrap();
+        assert!(handoff.surface(Slot::Stack(0)).is_none());
+        st.cfg.tools.extras.shelf_options.remove(key);
+        st.extra.more.shelf=Default::default();
+        shown.shelf=None;
+        handoff.refresh(&st,motion,&shown,views::topic::VIEW).unwrap();
+        assert!(handoff.surface(Slot::Shelf).is_none());
+        shown.panel=Some(Panel{what:What::Settings(Page::Look),monitor:monitor.id,from:anchor});
     }
 }
 
@@ -1999,6 +2086,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
+        active_mix: String::new(),
         volume: 0.62,
         muted: false,
         device: "a".into(),

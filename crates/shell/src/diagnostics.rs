@@ -1,6 +1,7 @@
 //! Opt-in, bounded, numeric diagnostics for support. Never serialize State,
 //! Config, the contents of notifications, paths, usernames or input events.
 pub(crate) mod activity;
+mod peak;
 use crate::{app::App, state::State, tools::ResultMsg};
 use serde_json::{json, Value};
 use lunet_core::{i18n::tr, tools::Feature};

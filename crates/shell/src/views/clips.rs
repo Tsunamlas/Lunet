@@ -374,6 +374,9 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         }
     }
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
+    if st.can_shelve()&&matches!(i.kind,StashKind::Image(_)|StashKind::Files(_)|StashKind::Text(_)){
+        more.push((g::ADD,tr("File shelf"),crate::extras::act(crate::extras::Command::ToShelf(i.id))));
+    }
     match &i.kind {
         StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
         StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),

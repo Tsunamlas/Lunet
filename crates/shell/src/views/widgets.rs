@@ -366,7 +366,7 @@ fn cost_provider(st: &State, p: &Plan) -> Option<Provider> {
 pub(crate) fn spend_providers(st: &State) -> Vec<(Provider, bool)> {
     plans(st).filter_map(|p| {
         let provider = cost_provider(st, p)?;
-        let recent = provider == Provider::Claude || st.on(lunet_core::tools::Feature::Codex);
+        let recent = provider == Provider::Claude || st.on(lunet_core::tools::Feature::Codex) || st.budget(provider)>0;
         Some((provider, recent))
     }).collect()
 }
@@ -388,7 +388,7 @@ fn grouped(n: u64) -> String {
     }
     text
 }
-fn amount(value: f64) -> String {
+pub(crate) fn amount(value: f64) -> String {
     amount_with(value, lunet_core::i18n::decimal_comma())
 }
 fn amount_with(value: f64, comma: bool) -> String {
@@ -908,6 +908,12 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), ui.st.window_caption(w)), Act::CloseWindow(w.hwnd));
     }
+    if ui.st.on(lunet_core::tools::Feature::LivePin)&&!ui.st.private_mode()&&w.pid!=std::process::id(){
+        let pinned=ui.st.extra.more.pin.as_ref().is_some_and(|p|p.source==w.hwnd);
+        let q=if closes{h.cut_right(26.)}else{x};
+        ui.icon_button(q.center(24.,24.),if pinned{g::UNPIN}else{g::PIN},if pinned{tr("Unpin")}else{tr("Pin a live preview")},
+            crate::extras::act(crate::extras::Command::Pin(w.hwnd))).role=Role::Toggle(pinned);
+    }
     ui.text(&ui.st.window_caption(w), h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     if shot.h <= 0.0 {
@@ -1100,7 +1106,7 @@ mod tests {
     #[test]
     fn previews_scale_with_fixed_title_and_bounded_grid() {
         let mut st = example();
-        let ctx = Ctx { codex_shortcut: false, density: Default::default(), w: 640.0, h: 480.0, monitor: 1, apps: 1 };
+        let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), w: 640.0, h: 480.0, monitor: 1, apps: 1 };
         let mut previous = (0.0, 0.0);
         for scale in [75, 100, 117, 125, 150, 175, 220] {
             st.cfg.bar.preview_percent = scale;
@@ -1114,7 +1120,7 @@ mod tests {
     #[test]
     fn crowded_previews_switch_to_a_bounded_list() {
         let mut st = example();
-        let ctx = Ctx { codex_shortcut: false, density: Default::default(), w: 640.0, h: 480.0, monitor: 1, apps: 1 };
+        let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), w: 640.0, h: 480.0, monitor: 1, apps: 1 };
         assert_eq!(preview_columns(&st, ctx), 2);
         assert!(!window_list(&st, ctx, 4, TRANSPORT));
         assert!(window_list(&st, ctx, 50, TRANSPORT));
@@ -1129,7 +1135,7 @@ mod tests {
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
-        let mut ctx = Ctx { codex_shortcut: false, density: Default::default(), w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
+        let mut ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
         let height = size(&st, ctx, &what).1;
         st.cfg.home.media = false;

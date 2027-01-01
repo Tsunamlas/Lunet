@@ -33,6 +33,7 @@ mod translucent;
 mod update;
 mod views;
 mod win;
+mod extras;
 
 use lunet_platform::{taskbar, util};
 use std::time::{Duration, Instant};
@@ -133,7 +134,10 @@ fn run(trial: bool, at_sign_in: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("LUNET_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, at_sign_in, hands_off: var("LUNET_TEST").is_some(), screens };
+    let hands_off=var("LUNET_TEST").is_some();
+    let trial = trial || (!at_sign_in && !hands_off &&
+        offer_trial(&lunet_core::config::Config::load(&util::data_dir().join("config.toml"))));
+    let how = app::Run { trial, at_sign_in, hands_off, screens };
     if !trial {
         // During sign-in keep the previous restore record until Explorer
         // arrives. Giving the bar back here can delay or flash the shell.
@@ -160,13 +164,26 @@ fn run(trial: bool, at_sign_in: bool) {
     }
 }
 
+fn offer_trial(cfg:&lunet_core::config::Config)->bool{
+    !cfg.general.welcomed && cfg.on(lunet_core::tools::Feature::TryFirst)
+}
+#[test]
+fn only_fresh_profiles_offer_a_trial(){
+    let mut c=lunet_core::config::Config::default();
+    assert!(offer_trial(&c));
+    c.general.welcomed=true;
+    assert!(!offer_trial(&c));
+    c.general.welcomed=false;
+    c.tools.enable(lunet_core::tools::Feature::TryFirst,false);
+    assert!(!offer_trial(&c));
+}
 fn portable_profile(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join("config.toml");
     if !path.try_exists()? {
         lunet_core::config::Config::parse(r##"
 [general]
-welcomed = true
+welcomed = false
 updates = true
 language = "en"
 clock = "h24"

@@ -143,28 +143,33 @@ fn apply(cfg: Config, old: &Config, undo: bool, dir: &Path) -> Option<Config> {
 }
 
 pub fn dialog(export: bool, parent: isize, theme: bool) -> windows::core::Result<Option<PathBuf>> {
-    select_file(export, parent, theme, false,false)
+    select_file(export, parent, theme, false, false, false)
 }
 pub fn diagnostics_file(parent:isize)->windows::core::Result<Option<PathBuf>> {
     unsafe {
         CoInitializeEx(None,COINIT_APARTMENTTHREADED).ok()?;
-        let r=select_file(true,parent,false,false,true);
+        let r=select_file(true,parent,false,false,true,false);
         CoUninitialize();
         r
     }
 }
-fn select_file(export: bool, parent: isize, theme: bool, extended: bool, diagnostics:bool) -> windows::core::Result<Option<PathBuf>> {
+pub fn card_file(parent:isize)->windows::core::Result<Option<PathBuf>> {
+    select_file(true,parent,false,false,false,true)
+}
+fn select_file(export: bool, parent: isize, theme: bool, extended: bool, diagnostics:bool, png:bool) -> windows::core::Result<Option<PathBuf>> {
     unsafe {
         let class = if export { FileSaveDialog } else { FileOpenDialog };
         let d: IFileDialog = CoCreateInstance(&class, None, CLSCTX_INPROC_SERVER)?;
-        let caption = if diagnostics {tr("Export diagnostics")} else if theme {tr("Theme")} else if export { tr("Export settings") } else { tr("Import settings") };
+        let caption = if png {tr("Save preview")} else if diagnostics {tr("Export diagnostics")} else if theme {tr("Theme")} else if export { tr("Export settings") } else { tr("Import settings") };
         d.SetTitle(&HSTRING::from(caption))?;
         d.SetOkButtonLabel(&HSTRING::from(if export { tr("Export") } else { tr("Import") }))?;
         let flags = if export { FOS_OVERWRITEPROMPT | FOS_STRICTFILETYPES } else { FOS_FILEMUSTEXIST };
         d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT | flags)?;
         let json = COMDLG_FILTERSPEC { pszName: w!("Lunet (*.json)"), pszSpec: w!("*.json") };
         let archive = COMDLG_FILTERSPEC { pszName: w!("Lunet (*.lunet)"), pszSpec: w!("*.lunet") };
-        if extended && export {
+        if png {
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("PNG (*.png)"), pszSpec: w!("*.png") }])?;
+        } else if extended && export {
             d.SetFileTypes(&[archive])?;
         } else if extended {
             let imports = COMDLG_FILTERSPEC { pszName: w!("Lunet"), pszSpec: w!("*.lunet;*.smooth") };
@@ -172,9 +177,11 @@ fn select_file(export: bool, parent: isize, theme: bool, extended: bool, diagnos
         } else {
             d.SetFileTypes(&[json])?;
         }
-        d.SetDefaultExtension(if extended { w!("lunet") } else { w!("json") })?;
+        d.SetDefaultExtension(if png { w!("png") } else if extended { w!("lunet") } else { w!("json") })?;
         if export {
-            d.SetFileName(if diagnostics {
+            d.SetFileName(if png {
+                w!("Lunet.png")
+            } else if diagnostics {
                 w!("Lunet-Diagnostics.json")
             } else if extended {
                 w!("Lunet-Backup.lunet")
@@ -202,7 +209,7 @@ fn run(task: Task, cfg: Option<Config>, parent: isize,fields:Option<Parts>,histo
     } else {
         let picked = unsafe {
             if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() { return Outcome::NotSaved; }
-            let result = select_file(export,parent,false,extended,false);
+            let result = select_file(export,parent,false,extended,false,false);
             CoUninitialize();
             result
         };

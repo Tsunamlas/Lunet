@@ -125,7 +125,7 @@ impl App {
         }
         // Keep the parent at its original screen position while switching columns.
         if at.slot == Slot::Menu {
-            if let Act::Open(What::Menu(target @ (Menu::Bar | Menu::Widgets))) = &a {
+            if let Act::Open(What::Menu(target @ (Menu::Bar | Menu::Widgets | Menu::Modes))) = &a {
                 if let Some(screen) = self.screen(at.monitor) {
                     if let Some(s) = screen.surface(Slot::Menu) {
                         let ctx = screen.ctx;
@@ -167,6 +167,10 @@ impl App {
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
+            }
+            Act::Toggle(What::Deck(crate::views::deck::Deck::Shelf)) => {
+                if self.shown.shelf.is_some(){self.hide_shelf();}
+                else{self.close(false);self.show_shelf(at.monitor,Some(at.from));}
             }
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
@@ -510,6 +514,7 @@ impl App {
                 self.to.notes(notify::Cmd::Clear);
                 self.waiting_toasts.clear();
                 self.st.notes.clear();
+                self.prune_digest();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -704,7 +709,11 @@ impl App {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    util::open(&u);
+                    if u.eq_ignore_ascii_case("taskmgr.exe") {
+                        util::open_task_manager();
+                    } else {
+                        util::open(&u);
+                    }
                 });
             }
             Act::Reveal(p) => {
@@ -832,6 +841,7 @@ impl App {
             self.waiting_toasts.retain(|t| t.note.id != id);
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
+            self.prune_digest();
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
             self.st.toast = None;
@@ -1000,6 +1010,17 @@ impl App {
             }
             Field::Group(i) => self.tool_action(crate::tools::Action::Rename(i), self.keyboard()),
             Field::Workspace => self.tool_action(crate::tools::Action::Capture, self.keyboard()),
+            Field::WordFrom => self.set_field(Some(Field::WordTo)),
+            Field::MixName | Field::WordTo | Field::Daily(_) => {
+                use crate::extras::{act, Command};
+                let command = match f {
+                    Field::MixName => Command::SaveMix,
+                    Field::Daily(i) => Command::Budget(i),
+                    _ => Command::SaveWord,
+                };
+                self.set_field(None);
+                self.act(act(command), self.keyboard());
+            }
             Field::Reply | Field::ToolName | Field::Name | Field::Font | Field::Github | Field::CodexColor => self.set_field(None),
         }
     }

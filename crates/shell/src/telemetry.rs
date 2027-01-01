@@ -70,7 +70,7 @@ impl State {
     }
     pub fn measure(&self, what: Option<&What>) -> Option<Interval<'_>> {
         use lunet_core::config::Island;
-        if !self.on(F::Diagnostics) {
+        if !self.profiling() {
             return None;
         }
         let i = match what {
@@ -87,8 +87,8 @@ impl State {
 }
 impl App {
     pub fn performance_demand(&mut self) {
-        if !self.st.on(F::Diagnostics) {self.st.extra.history.stop();}
-        let want = (self.st.on(F::Sensors) || self.st.on(F::Diagnostics)) && !self.st.slow_mode() && self.visible;
+        if !self.st.profiling() {self.st.extra.history.stop();}
+        let want = (self.st.on(F::Sensors) || self.st.profiling()) && !self.st.slow_mode() && self.visible;
         if !want {
             self.cancel(Tick::Metrics);
             if self.st.extra.perf.tx.is_some() {
@@ -106,7 +106,7 @@ impl App {
         let hw = self.st.on(F::Sensors);
         let cfg = &self.st.cfg.tools;
         let graphics = self.st.on(F::Diagnostics) && matches!(self.panel(), Some(What::Settings(crate::state::Page::About)));
-        let ask = Ask { hardware: hw, graphics, trace:self.st.on(F::Diagnostics), pid: self.st.wins.iter().find(|w| w.hwnd == self.st.active).map_or(0, |w| w.pid), http: hw && cfg.sensors_http, csv: if hw { cfg.fps_file.clone() } else { String::new() } };
+        let ask = Ask { hardware: hw, graphics, trace:self.st.profiling(), pid: self.st.wins.iter().find(|w| w.hwnd == self.st.active).map_or(0, |w| w.pid), http: hw && cfg.sensors_http, csv: if hw { cfg.fps_file.clone() } else { String::new() } };
         let perf = &mut self.st.extra.perf;
         if perf.pending {
             return;
@@ -125,7 +125,7 @@ impl App {
             tx
         });
         perf.pending = tx.send(ask).is_ok();
-        if self.st.cfg.on(F::Diagnostics) { self.st.extra.history.requested=Some(Instant::now()); }
+        if self.st.cfg.on(F::Diagnostics) || self.st.cfg.on(F::Peaks) { self.st.extra.history.requested=Some(Instant::now()); }
         if !perf.pending {
             perf.tx = None;
             self.after(Tick::Metrics, 5000);
@@ -144,7 +144,7 @@ impl App {
         }
         perf.last = Some(now);
         perf.sample = result;
-        if self.st.cfg.on(F::Diagnostics){
+        if self.st.cfg.on(F::Diagnostics) || self.st.cfg.on(F::Peaks){
             let cache=crate::diagnostics::bitmap_bytes(&self.st);
             self.st.extra.history.view=crate::diagnostics::activity::panel(self.panel());
             let perf=&self.st.extra.perf;

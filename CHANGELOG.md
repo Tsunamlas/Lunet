@@ -1,5 +1,23 @@
 # Lunet releases
 
+## 0.7.13
+
+### File shelf
+
+Press **Ctrl + Shift + Space** to show or hide the shelf. Drag files, folders, text or links onto it. Press **+** to start another stack and click the label below the cards to select individual items. The shelf stays in tile view on drop by default.
+
+- Paste with **Ctrl + V**, preview with **Space**, and adjust opacity with **Ctrl + mouse wheel**.
+- Right-click for copy, move, shortcut and ZIP actions. Drag the handle to move the shelf or its edges to resize it.
+- Open **Settings → Date and clipboard → File shelf** to change the shortcut and customize 15 options, including snapping, sorting and multiple shelves. Remembering contents is off by default. When enabled, text and file references are stored locally. Images received without a file are saved locally as PNGs.
+- GIF thumbnails now use a still frame decoded directly from the image. Lunet looks past a blank opening frame for a visible full-size frame. Browser drops can also receive image streams. Some websites only provide a link.
+
+### More control over your desktop
+
+- Try work, gaming and streaming modes, audio profiles and a notification digest after focus sessions.
+- Set widget priorities, undo changes to icon order, pin a live preview and share theme preview cards.
+- Add personal dictation vocabulary, daily AI cost alerts and local CPU peak diagnostics.
+- Improved cursor handling when using Alt+Tab from a game.
+
 ## 0.7.12
 
 - Fixed the extra space that could appear between sound and battery after rearranging pinned icons on the continuous taskbar. The icons keep their individual hover areas and Ctrl-drag controls.

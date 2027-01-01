@@ -1,5 +1,6 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
+use crate::extras::shelf as shf;
 use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
@@ -65,6 +66,7 @@ pub enum Grab {
         y: f32,
         drag: Option<String>,
         take: Option<u64>,
+        shelf: Option<Option<String>>,
         stack: bool,
         ctrl_icon: bool,
         // Capture the actual ID before a tray refresh can move the hit index.
@@ -77,6 +79,7 @@ pub enum Grab {
     App(String, isize),
     QuickMove(Slot),
     Settings { monitor: isize, dx: f32, dy: f32 },
+    ShelfFrame { grip: (i8,i8), rect: lunet_core::Rect, start: (f32,f32) },
     FolderApp,
     FolderTile,
     Island(Island),
@@ -172,6 +175,25 @@ impl App {
                     }
                 }
             }
+            Ev::ShelfShake => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_LBUTTON};
+                if self.can_shake() && !crate::take::OURS.load(Relaxed)
+                    && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 } {
+                    let id=self.here();
+                    let (sx,sy)=self.pointer();
+                    if let Some(screen)=self.screen(id) {
+                        let (x,y)=screen.desktop_point(sx,sy);
+                        let (w,h)=self.st.cfg.tools.extras.shelf_frame.as_ref()
+                            .map_or((212,212), |(_,v)|(v[2],v[3]));
+                        let frame=crate::extras::shelf::fit(rect(x+18.,y-h as f32*0.5,w as f32,h as f32),screen.ctx.w,screen.ctx.h);
+                        self.show_shelf(id,None);
+                        if let Some(p)=self.shown.shelf.as_mut() {
+                            p.monitor=id;
+                            self.st.extra.more.shelf.frame=Some((id,frame));
+                        }
+                    }
+                }
+            }
             Ev::GapMenu(h, sx, sy) => {
                 let Some(n) = self.index(h) else { return; };
                 let screen = &self.screens[n];
@@ -229,6 +251,14 @@ impl App {
                 self.point(n, Some((x, y)));
                 self.point_clip();
             }
+            Grab::Press {slot,place,x:px,y:py,shelf:Some(path),button:Button::Left,..}=>{
+                if (x-px).hypot(y-py)>TAKE_DRAG{
+                    let (path,slot,place)=(path.clone(),*slot,*place);
+                    self.grab=Grab::None;
+                    self.squeeze(n,slot,false);self.feel(n,slot,place,None);self.point(n,None);
+                    self.drag_shelf(path.as_deref(),self.screens[n].scale);
+                }
+            }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), stack, button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
                     let (id, slot, place, scale, stack) = (*id, *slot, *place, self.screens[n].scale, *stack);
@@ -264,6 +294,7 @@ impl App {
                             self.squeeze(n, Slot::Bar(i), false);
                             self.feel(n, Slot::Bar(i), p, None);
                             self.grab = Grab::Island(i);
+                            self.begin_layout();
                             self.drag_island(n, i, x);
                             return;
                         }
@@ -316,6 +347,7 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
+                        self.begin_layout();
                         self.drag_app(n, x, y);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
@@ -325,6 +357,7 @@ impl App {
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
+                        self.begin_layout();
                         self.drag_island(n, i, x);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
@@ -354,6 +387,19 @@ impl App {
             }
             Grab::FolderTile | Grab::FolderApp => { self.follow_folder_drag(n,x,y); self.point(n,Some((x,y))); }
             Grab::QuickMove(slot)=>self.follow_quick(n,*slot,x,y),
+            Grab::ShelfFrame{grip,rect,start}=>{
+                let Some(panel)=self.shown.shelf.as_mut() else{return};
+                let target=if *grip==(0,0)&&self.st.shelf_on(shf::MONITORS){self.screens.iter().find(|s|inside_monitor(&s.m,pos)).unwrap_or(&self.screens[n])}else{&self.screens[n]};
+                let r=shelf_drag(*rect,*grip,*start,pos,&target.m,target.scale,target.ctx.w,target.ctx.h);
+                let r=if *grip==(0,0)&&self.st.shelf_on(shf::SNAP){shf::snap(r,target.ctx.w,target.ctx.h)}else{r};
+                if panel.monitor!=target.m.id{
+                    self.shown.relocating_settings=true;
+                    panel.monitor=target.m.id;
+                    self.dirty|=topic::VIEW;
+                }
+                self.st.extra.more.shelf.frame=Some((target.m.id,r));
+                self.dirty|=topic::SHEET_POSITION;
+            }
             Grab::Settings { monitor, dx, dy } => {
                 if self.screens[n].m.id != *monitor { return; }
                 let Some(panel) = self.shown.panel.as_mut().filter(|p| matches!(p.what, What::Settings(_))) else { return };
@@ -447,6 +493,9 @@ impl App {
         }
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        let grip=at.filter(|_|matches!(hit,Some((_,Slot::Shelf,None))))
+            .and_then(|(x,y)|crate::extras::shelf::grip(self.screens[n].surface(Slot::Shelf)?.rect,x,y));
+        win::shelf_cursor(grip);
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
@@ -694,6 +743,42 @@ impl App {
                 }
             }
         }
+        if let Some((slot @ (Slot::Shelf|Slot::Stack(_)),place))=hit{
+            if !self.run.hands_off && self.shown.panel.is_none() && wins::foreground()!=h {
+                self.before=wins::foreground();
+                win::focus(h);
+            }
+            if let Slot::Stack(i)=slot {
+                let r=self.screens[n].surface(slot).unwrap().rect;
+                self.activate_stack(i);
+                if button==Button::Left {
+                    if let Some(grip)=shf::grip(r,x,y){
+                        self.grab=Grab::ShelfFrame{grip,rect:r,start:(x,y)};
+                        win::capture(Some(h));
+                    }
+                    return;
+                }
+            }
+            if button==Button::Right && self.st.shelf_on(shf::MENU) {
+                let key=place.and_then(|p|self.screens[n].spot(slot,p)).and_then(|(spot,_)|match &spot.act{
+                    Act::Tool(crate::tools::Action::Extra(crate::extras::Command::Carry(Some(k))))=>Some(k.clone()),
+                    _=>None,
+                }).or_else(||self.st.extra.more.shelf.current().map(str::to_owned));
+                self.open_menu(What::Menu(Menu::Shelf(key)),self.screens[n].m.id,x,y);
+                return;
+            }
+        }
+        if button==Button::Left && matches!(hit,Some((Slot::Shelf,None))) && self.shown.menu.is_none(){
+            if let Some(s)=self.screens[n].surface(Slot::Shelf){
+                if let Some(grip)=crate::extras::shelf::grip(s.rect,x,y){
+                    self.grab=Grab::ShelfFrame{grip,rect:s.rect,start:(x,y)};
+                    self.shown.tip=None;
+                    win::shelf_cursor(Some(grip));
+                    win::capture(Some(h));
+                    return;
+                }
+            }
+        }
         let Some((slot, place)) = hit else {
             if (self.screens[n].full_width() || !self.st.cfg.bar.continuous) && self.screens[n].side == crate::overlay::Side::Here {
                 if button == Button::Right {
@@ -778,7 +863,11 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, target: press_target(&self.st, &spot), button, x, y, drag: spot.drag.clone(), take: spot.take, stack: matches!(spot.act, Act::ShotStack(_)), ctrl_icon: ctrl_held(), unit: spot.unit.clone() }
+                let shelf=match &spot.act{
+                    Act::Tool(crate::tools::Action::Extra(crate::extras::Command::Carry(p)))=>Some(p.clone()),
+                    _=>None
+                };
+                Grab::Press { win: h, slot, place, target: press_target(&self.st, &spot), button, x, y, drag: spot.drag.clone(), take: spot.take, shelf,stack: matches!(spot.act, Act::ShotStack(_)), ctrl_icon: ctrl_held(), unit: spot.unit.clone() }
             }
         };
     }
@@ -856,7 +945,7 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window | Grab::Settings {..}) {
+        if matches!(self.grab, Grab::Window | Grab::Settings {..} | Grab::ShelfFrame{..}) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -864,7 +953,12 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
+            Grab::ShelfFrame{..} => {
+                win::shelf_cursor(None);
+                self.save_shelf_frame();
+            }
             Grab::Settings { .. } => {
+                win::shelf_cursor(None);
                 let target = self.shown.panel.as_ref().filter(|p| matches!(p.what, What::Settings(_)))
                     .and_then(|p| self.screen(p.monitor)).filter(|s| s.input != h);
                 if let Some(dest) = target {
@@ -1014,6 +1108,7 @@ impl App {
             Grab::Icon => {self.move_icon(n,x);self.finish_icon(button==Button::Left);}
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => {
+                self.end_layout();
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
@@ -1052,8 +1147,10 @@ impl App {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
+                self.end_layout();
             }
             Grab::Island(..) => {
+                self.end_layout();
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
@@ -1061,6 +1158,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::ShelfFrame{..}=>win::shelf_cursor(None),
             Grab::Text(..) | Grab::Settings {..} => {}
         }
     }
@@ -1113,6 +1211,7 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Width=>{self.st.extra.more.test_width=Some(v);self.dirty|=topic::VIEW;}
             Slide::Shape(p)=>self.set(|c|p.assign(&mut c.tools.shape,v)),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::StripChannel(n, i) => {
@@ -1205,6 +1304,10 @@ impl App {
         }
     }
     fn drop_app(&mut self, n: usize, _id: &str) {
+        self.commit_app_move(n,_id);
+        self.end_layout();
+    }
+    fn commit_app_move(&mut self, n:usize, _id:&str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
         if let Some(target)=self.st.extra.drop_target.take().filter(|_|self.st.on(lunet_core::tools::Feature::Groups)) {
@@ -1238,6 +1341,13 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if matches!(slot,Slot::Shelf|Slot::Stack(_)) && ctrl_held() && self.st.shelf_on(shf::OPACITY) {
+            if let Slot::Stack(i)=slot{self.activate_stack(i);}
+            let dim=&mut self.st.extra.more.shelf.dim;
+            *dim=(*dim as i32-delta.signum()*5).clamp(0,65) as u8;
+            self.dirty|=topic::VIEW;
+            return;
+        }
         if self.screens[n].surface(slot).is_some_and(|s| s.what == What::Switcher) {
             let steps = wheel_steps(&mut self.session_wheel, "switcher", delta, 120);
             if steps != 0 {
@@ -1541,6 +1651,11 @@ impl App {
     // The keyboard.
 
     fn key_down(&mut self, k: u16) {
+        if self.st.extra.more.recording_shelf {
+            self.key_used=true;
+            self.capture_shelf_key(k);
+            return
+        }
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if self.composing() {
@@ -1548,10 +1663,36 @@ impl App {
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
+            if self.shown.shelf.is_some() && self.st.can_shelve(){
+                let key=match k {
+                    VK_V if ctrl && self.st.shelf_on(shf::PASTE)=>Some(shf::Op::Paste),
+                    VK_SPACE if !ctrl && self.st.shelf_on(shf::PREVIEW)=>Some(shf::Op::Preview),
+                    VK_ESCAPE if self.st.extra.more.shelf.preview.is_some()=>Some(shf::Op::Preview),
+                    _=>None,
+                };
+                if let Some(op)=key{
+                    self.key_used=true;
+                    let path=self.screens.iter().find_map(|sc|{
+                        let (x,y)=sc.desktop_point(self.last.0,self.last.1);
+                        let (Slot::Shelf,Some(place))=sc.hit(&self.st,x,y)? else{return None};
+                        let (spot,_)=sc.spot(Slot::Shelf,place)?;
+                        if let Act::Tool(crate::tools::Action::Extra(crate::extras::Command::Carry(Some(k))))=&spot.act{Some(k.clone())}else{None}
+                    });
+                    self.shelf_op(op,path);
+                }
+            }
             return;
         }
         let menu = self.shown.menu.is_some();
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        if ctrl && matches!(k,VK_Z|VK_Y) && self.st.field.is_none()
+            && self.st.on(lunet_core::tools::Feature::UndoMove)
+            && (matches!(self.panel(),Some(What::Settings(Page::Bar|Page::Tray|Page::Apps)|What::Quick(Quick::Tray)))
+                || self.shown.menu.as_ref().is_some_and(|m|m.what==What::Menu(Menu::Bar))) {
+            self.undo_layout(k==VK_Y || shift);
+            self.key_used=true;
+            return
+        }
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_A | VK_C | VK_Z | VK_ESCAPE if (ctrl || k==VK_ESCAPE) && !menu && self.panel()==Some(&What::Deck(crate::views::deck::Deck::Picture)) => {
@@ -2003,6 +2144,8 @@ impl App {
         }
     }
     pub fn clear_switch(&mut self) {
+        self.switch_pointer = None;
+        self.cancel(Tick::SwitchPointer);
         self.cancel(Tick::Switcher);
         if self.session_wheel.0 == "switcher" {
             self.session_wheel.1 = 0;
@@ -2140,7 +2283,7 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>,files:bool) {
         let Some(n) = self.index(h) else { return };
         match at {
             Some((sx, sy)) => {
@@ -2148,9 +2291,20 @@ impl App {
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let hit=self.screens[n].hit(&self.st,x,y);
+                if let Some((Slot::Stack(i),_))=hit {
+                    if self.st.shelf_on(shf::EXPAND){self.activate_stack(i);}
+                }
+                if matches!(hit,Some((Slot::Shelf|Slot::Stack(_),_)))&&self.st.shelf_on(shf::EXPAND)
+                    && !self.st.extra.more.shelf.expanded && self.st.extra.more.shelf.len()>0 && !crate::take::OURS.load(Relaxed){
+                    self.st.extra.more.shelf.expanded=true;
+                    self.shelf_changed(false);
+                }
                 self.drag_hover(hit.map(|h| (n, h)));
                 let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _))) && !crate::take::OURS.load(std::sync::atomic::Ordering::Relaxed);
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if files && self.st.can_shelve() && self.shown.panel.is_none() && (on_pill||win::held(VK_SHIFT)) {
+                    let r=self.screens[n].island(Island::Pill).unwrap_or_else(||rect(x,y,1.,1.));
+                    self.show_shelf(self.screens[n].m.id,Some(r));
+                }else if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
@@ -2164,8 +2318,29 @@ impl App {
             }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>,sx:i32,sy:i32,pic:Option<clipboard::Clip>) {
         use lunet_core::stash::StashKind;
+        if let Some(n)=self.index(h){
+            let s=&self.screens[n];
+            let(x,y)=s.desktop_point(sx,sy);
+            let shelf=self.shown.shelf.as_ref().is_some_and(|p|p.monitor==s.m.id);
+            let target=s.hit(&self.st,x,y).map(|p|p.0);
+            // The first OLE DragEnter and Drop can arrive in the same UI tick.
+            // Never write shelf files to history even if the popover hasn't painted yet.
+            let direct=self.st.can_shelve()&&!files.is_empty()&&self.shown.panel.is_none()&&
+                (matches!(target,Some(Slot::Bar(Island::Pill)))||win::held(VK_SHIFT));
+            if let Some(Slot::Stack(i))=target {self.activate_stack(i);}
+            if direct || matches!(target,Some(Slot::Stack(_))) || shelf && (matches!(target,Some(Slot::Shelf|Slot::Bar(Island::Pill))) || win::held(VK_SHIFT)){
+                if direct {
+                    self.show_shelf(self.screens[n].m.id,Some(rect(x,y,1.,1.)));
+                }
+                self.cancel(Tick::Unhover);
+                if let Some(pic)=pic.filter(|_|self.st.shelf_on(shf::BROWSER)){self.shelf_clip(pic);}
+                else if !files.is_empty(){self.shelve(files)}
+                else if let Some(t) = text { self.shelve_text(t); }
+                return
+            }
+        }
         if !files.is_empty() {
             self.add_files(files);
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
@@ -2205,6 +2380,11 @@ impl App {
     }
 }
 
+fn shelf_drag(r:Rect,grip:shf::Grip,start:(f32,f32),pos:(i32,i32),m:&util::Monitor,scale:f32,w:f32,h:f32)->Rect{
+    let x=(pos.0-m.x) as f32/scale;
+    let y=(pos.1-m.y) as f32/scale;
+    shf::drag(r,grip,x-start.0,y-start.1,w,h)
+}
 fn inside_monitor(m: &util::Monitor, (x,y): (i32,i32)) -> bool {
     (m.x..m.x.saturating_add(m.w)).contains(&x) && (m.y..m.y.saturating_add(m.h)).contains(&y)
 }
@@ -2267,6 +2447,15 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn shelf_drag_across_displays_preserves_grip(){
+        let m=util::Monitor{id:2,name:"left".into(),x:-2560,y:-220,w:2560,h:1440,scale:1.5,primary:false};
+        for k in [1.,1.25,1.5,2.]{
+            let r=shelf_drag(rect(1200.,300.,244.,258.),(0,0),(1300.,320.),(-1960,180),&m,k,2560./k,1440./k);
+            assert!(((r.x+100.)*k-600.).abs()<0.01);
+            assert!(((r.y+20.)*k-400.).abs()<0.01);
+        }
+    }
     #[test]
     fn settings_drag_preserves_the_grip_on_negative_and_fractional_displays() {
         let mut m = util::Monitor { id: 12, name: "left".into(), x: -2560, y: -220, w: 2560, h: 1440, scale: 1., primary: false };

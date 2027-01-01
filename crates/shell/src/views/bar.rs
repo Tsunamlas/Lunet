@@ -89,6 +89,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
+            _ if ctx.fit.compact(i)=>Some(format!("{}  {}",s.label,s.detail)),
             Island::Pill if (st.obsidian() || ctx.density.compact()) && st.pill() == Pill::Media => Some(s.label.clone()),
             Island::Pill if (st.cfg.bar.continuous || st.cfg.bar.obsidian) && st.pill() == Pill::Idle => Some(s.label.clone()),
             Island::Ai if st.cfg.ai.open_on_hover => None,
@@ -139,7 +140,7 @@ fn detail(st: &State, i: Island) -> String {
 }
 
 /// Islands that are one big button: what they are called and what they open.
-fn whole(st: &State, i: Island) -> Option<(String, Act)> {
+pub(super) fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
@@ -889,6 +890,7 @@ fn status_notice(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.out.toast = Some(hit);
             let action = match &t.to {
                 To::Sender => Act::NoteOpen(n.id, n.at),
+                To::Digest=>super::deck::Deck::Digest.open(),
                 To::Thread(id) => Act::Agent(id.clone()),
                 To::Update => Act::Open(What::Update),
             };
@@ -941,6 +943,28 @@ fn status_notice(f: &mut Flow, st: &State, ctx: Ctx) {
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
+    if ctx.fit.compact(i){
+        let glyph=match i{
+            Island::Ai=>g::BOLT, Island::Cpu=>g::CPU,Island::Memory=>g::MEMORY,Island::Disk=>g::DISK,
+            Island::Network=>g::NETWORK,Island::ScreenTime=>g::CLOCK,Island::Github=>g::CODE,
+            _=>g::SCREEN,
+        };
+        return f.add(H,|ui,r|{
+            if i==Island::Ai{
+                if let Some((plan,window))=featured_plan(st){
+                    let accent=if plan.id=="codex"{codex_color(st)}else{QUOTA_ORANGE};
+                    let fraction=st.cfg.ai.shown(window.used/100.).clamp(0.,1.);
+                    quota_icon(ui,r.center(20.,20.),Drawn::Gauges(vec![(8.5,2.2,fraction,accent,accent.alpha(0.24))]));
+                    return
+                }
+            }
+            if i==Island::Pill{
+                if let Some(t)=&st.track{album(ui,st,&t.app,r.center(28.,28.),6.);return}
+            }
+            ui.p.icon(glyph,r,17.,c.text);
+        })
+    }
+    let ctx=if st.priority(ctx.monitor).is_some()&&st.size_candidate(i){Ctx{density:Density::Regular,..ctx}}else{ctx};
     let day = Date::of(st.now);
     let wide = st.cfg.bar.continuous || st.cfg.bar.obsidian;
     let small = ctx.density.compact();

@@ -14,7 +14,7 @@ pub const BIG: &str = "big:";
 
 fn preview(path: &str, edge: u32) -> Option<Pixels> {
     // Decode screenshot files straight to the requested thumbnail size.
-    if std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+    if std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("png") || e.eq_ignore_ascii_case("gif")) {
         if let Ok(bitmap) = image::load(path, edge) { return Some(bitmap); }
     }
     let b = apps::preview(path, i32::try_from(edge).ok()?)?;
@@ -117,3 +117,22 @@ mod cache_tests {
     }
 }
 
+
+#[test]
+fn gif_poster_skips_black_first_frame(){
+    use windows::Win32::System::Com::*;
+    unsafe{CoInitializeEx(None,COINIT_MULTITHREADED).ok().unwrap();}
+    let mut b=b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\x00\x00".to_vec();
+    for pixel in [0x44,0x4c]{
+        b.extend_from_slice(b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02");
+        b.extend_from_slice(&[pixel,1,0]);
+    }
+    b.push(0x3b);
+    let file=std::env::temp_dir().join(format!("lunet-poster-{}.gif",std::process::id()));
+    std::fs::write(&file,&b).unwrap();
+    let thumb=preview(file.to_str().unwrap(),256).unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(thumb.bgra,[0,0,255,255]);
+    assert_eq!(image::decode(&b,256).unwrap(),thumb);
+    unsafe{CoUninitialize();}
+}

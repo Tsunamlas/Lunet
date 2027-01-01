@@ -35,9 +35,24 @@ pub enum Feature {
     Rollback,
     Diagnostics,
     Weather,
+    UnderBar,
+    UndoMove,
+    FileShelf,
+    Explain,
+    Rebind,
+    TryFirst,
+    Mixes,
+    Vocabulary,
+    Digest,
+    Budgets,
+    Peaks,
+    Scenes,
+    Collapse,
+    LivePin,
+    ThemeCard,
 }
 impl Feature {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 44] = [
         Self::Refraction,
         Self::Resize,
         Self::Light,
@@ -67,6 +82,21 @@ impl Feature {
         Self::Rollback,
         Self::Diagnostics,
         Self::Weather,
+        Self::UnderBar,
+        Self::UndoMove,
+        Self::FileShelf,
+        Self::Explain,
+        Self::Rebind,
+        Self::TryFirst,
+        Self::Mixes,
+        Self::Vocabulary,
+        Self::Digest,
+        Self::Budgets,
+        Self::Peaks,
+        Self::Scenes,
+        Self::Collapse,
+        Self::LivePin,
+        Self::ThemeCard,
     ];
 }
 
@@ -268,11 +298,14 @@ pub struct Tools {
     pub system_slots: BTreeMap<String, u16>,
     pub progress_hidden: BTreeSet<String>,
     pub speech_language: crate::config::SpeechLanguage,
+    #[serde(skip_serializing_if = "crate::extras::Preferences::empty")]
+    pub extras: crate::extras::Preferences,
 }
 impl Default for Tools {
     fn default() -> Self {
         Self {
-            enabled: BTreeSet::from([Feature::Resize, Feature::Rollback, Feature::Weather]),
+            enabled: BTreeSet::from([Feature::Resize, Feature::Rollback, Feature::Weather, Feature::TryFirst]),
+            extras: Default::default(),
             shape: Shape::default(),
             themes: vec![],
             rules: BTreeMap::new(),
@@ -335,6 +368,7 @@ impl Tools {
     }
     pub fn repair(&mut self) {
         self.weather_level = self.weather_level.clamp(1, 3);
+        self.extras.repair();
         self.shape.repair();
         let mut seen_icons=BTreeSet::new();
         self.icon_order.truncate(256);
@@ -522,7 +556,7 @@ mod tests {
     fn every_switch_is_independent_and_round_trips() {
         let mut c = Config::default();
         let defaults = c.tools.enabled.clone();
-        assert_eq!(Feature::ALL.into_iter().collect::<BTreeSet<_>>().len(), 29);
+        assert_eq!(Feature::ALL.into_iter().collect::<BTreeSet<_>>().len(), 44);
         for f in Feature::ALL {
             let initial = c.on(f);
             c.tools.enable(f, !initial);

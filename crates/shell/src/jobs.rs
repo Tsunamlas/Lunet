@@ -717,6 +717,8 @@ impl Provider {
 
 #[derive(Default)]
 pub struct SpendCache {
+    pub budget_pending: bool,
+    pub measured:Option<i64>,
     pub totals: Option<(u64, f64)>,
     pub recent: Option<(Date, f64, f64)>,
     detail: bool,
@@ -726,10 +728,15 @@ pub struct SpendCache {
 }
 
 impl SpendCache {
+    const COOLDOWN: Duration = Duration::from_secs(90);
+    pub fn budget_wait(&self) -> Duration {
+        self.checked.filter(|_| self.detail).map_or(Duration::ZERO, |t| Self::COOLDOWN.saturating_sub(t.elapsed()))
+    }
     fn begin(&mut self, detail: bool, force: bool) -> bool {
         if self.loading || (!force && (!detail || self.detail)
-            && self.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(90))) { return false; }
+            && self.checked.is_some_and(|t| t.elapsed() < Self::COOLDOWN)) { return false; }
         self.detail = detail;
+        if detail { self.budget_pending = false; }
         self.loading = true;
         true
     }
@@ -739,6 +746,7 @@ impl SpendCache {
         self.checked = Some(Instant::now());
         self.failed = value.is_none();
         if let Some(v) = value {
+            self.measured=Some(lunet_platform::util::now());
             self.totals = Some(v.total);
             self.recent = v.recent;
         }
@@ -824,6 +832,20 @@ fn parse_spend(provider: Provider,raw:&[u8],extended:bool,today:Date)->Option<Sp
     if !week.is_finite() || (tokens == 0 && cost == 0. && report["daily"].as_array()?.is_empty()) {return None}
     Some(Spend{total:(tokens,cost),recent:Some((today,day,week))})
 }
+#[test]
+fn a_burst_during_a_scan_gets_one_last_cost_read() {
+    let mut c = SpendCache::default();
+    assert!(c.begin(true, false));
+    c.budget_pending = true;
+    assert!(!c.begin(true, true));
+    c.finish(None);
+    assert!(c.budget_pending && !c.budget_wait().is_zero());
+    assert!(!c.begin(true, false));
+    c.checked = Some(Instant::now() - SpendCache::COOLDOWN);
+    assert!(c.budget_wait().is_zero() && c.begin(true, false));
+    assert!(!c.budget_pending);
+}
+
 #[test]
 fn codeburn_tracks_providers_and_failures_independently() {
     let mut data = Lifetime::default();

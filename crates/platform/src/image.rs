@@ -131,6 +131,9 @@ fn load_scaled(path: &str, limit: impl FnOnce(u32, u32) -> u32) -> Result<Pixels
     unsafe {
         let f = wic()?;
         let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        if d.GetContainerFormat()? == GUID_ContainerFormatGif && d.GetFrameCount()? > 1 {
+            return gif_preview(&f,&d,limit);
+        }
         // Icon files hold several sizes; take the biggest.
         let mut best: Option<(u32, IWICBitmapFrameDecode)> = None;
         for i in 0..d.GetFrameCount()?.min(16) {
@@ -147,12 +150,35 @@ fn load_scaled(path: &str, limit: impl FnOnce(u32, u32) -> u32) -> Result<Pixels
         copy_out(&f, &fr.cast()?, limit(w, h))
     }
 }
+// GIF frames can be transparent patches. Only use full-size frames as posters.
+fn gif_preview(f:&IWICImagingFactory,d:&IWICBitmapDecoder,limit:impl FnOnce(u32,u32)->u32)->Result<Pixels>{
+    unsafe {
+        let first=d.GetFrame(0)?;
+        let (mut w,mut h)=(0,0);
+        first.GetSize(&mut w,&mut h)?;
+        let max=limit(w,h);
+        let initial=copy_out(f,&first.cast()?,max)?;
+        let visible=|p:&Pixels|p.bgra.chunks_exact(4).filter(|v|v[3]>16 && v[..3].iter().any(|c|*c>20)).take((p.w as usize*p.h as usize/250).max(1)).count()>=(p.w as usize*p.h as usize/250).max(1);
+        if !visible(&initial) && max>0 {
+            for i in 1..d.GetFrameCount()?.min(24){
+                let Ok(frame)=d.GetFrame(i) else{continue};
+                let(mut x,mut y)=(0,0);
+                if frame.GetSize(&mut x,&mut y).is_err() || (x,y)!=(w,h){continue;}
+                if let Ok(p)=copy_out(f,&frame.cast()?,max){if visible(&p){return Ok(p);}}
+            }
+        }
+        Ok(initial)
+    }
+}
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     unsafe {
         let f = wic()?;
         let s = f.CreateStream()?;
         s.InitializeFromMemory(bytes)?;
         let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+        if max>0 && d.GetContainerFormat()?==GUID_ContainerFormatGif && d.GetFrameCount()?>1{
+            return gif_preview(&f,&d,|_,_|max);
+        }
         copy_out(&f, &d.GetFrame(0)?.cast()?, max)
     }
 }

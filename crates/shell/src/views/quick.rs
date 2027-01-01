@@ -164,7 +164,7 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&lunet_platform::power::Screen> {
 fn brightness_never_controls_a_different_screen() {
     let look = lunet_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
     let mut st = State::new(Default::default(), look);
-    let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     st.screens.push(lunet_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
     st.screens.push(lunet_platform::power::Screen { monitor: 1, level: 0.3 });
@@ -686,6 +686,9 @@ pub fn body(ui: &mut Ui, q: Quick) {
         Quick::Power => power(ui, a),
         Quick::Tray => {
             let pins = &st.cfg.bar.tray_pins;
+            use crate::extras::{act,Command};
+            let replace=st.on(lunet_core::tools::Feature::Rebind);
+            let from=st.extra.more.replace.as_ref().filter(|k|pins.contains(k)&&!st.tray.iter().any(|i|i.available() && i.pin_key==**k));
             for (pos, (key, icon)) in pin_rows(st).into_iter().enumerate() {
                 let on = pos < pins.len();
                 if pos == 0 || pos == pins.len() {
@@ -717,6 +720,17 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     if let Some(next) = pins.get(pos+1) {
                         ui.icon_button(down, g::DOWN, tr("Move right"), move_pin(key.clone(), next.clone())).tip = Some(tr("Move right").into());
                     }
+                }
+                if replace && on && icon.is_none(){
+                    let cancel=from==Some(&key);
+                    let hint=if cancel{tr("Cancel")}else{tr("Replace")};
+                    let button=row.cut_right(32.);
+                    ui.icon_button(button,if cancel{g::CLOSE}else{g::RESTART},hint,act(Command::Replace((!cancel).then(||key.clone())))).tip=Some(hint.into());
+                    if cancel {ui.p.fill(row,7.,c.track);}
+                }
+                if replace && !on && from.is_some(){
+                    let hint=tr("Replace");
+                    ui.button(row.cut_right(94.),None,hint,Kind::Normal,act(Command::Bind(key.clone()))).tip=Some(format!("{} · {}",hint,label));
                 }
                 ui.text(&label, row.inset(3., 0.), 13., 500, if icon.is_some() { c.text } else { c.dim });
                 ui.spot(row, &label, 4., toggle_pin(key)).tip = Some(format!("{verb} · {label}"));
@@ -786,12 +800,27 @@ pub fn body(ui: &mut Ui, q: Quick) {
     }
 }
 
+fn show_profiles(st:&State)->bool{st.on(lunet_core::tools::Feature::Mixes)&&!st.private_mode()}
 fn session_height(st: &State) -> f32 {
-    st.sound.sessions.len().max(1) as f32 * 56.0
+    let rows=if show_profiles(st){1+st.cfg.tools.extras.mixes.len()+usize::from(!st.sound.active_mix.is_empty())}else{0};
+    st.sound.sessions.len().max(1) as f32 * 56.0+rows as f32*40.
 }
 
 fn sessions(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    if show_profiles(st){
+        use crate::extras::{act,Command};
+        let mut row=a.cut_top(40.).inset(4.,3.);
+        let btn=row.cut_right((ui.p.measure(tr("Save mix"),13.,600)+28.).min(row.w*0.56));
+        ui.button(btn,None,tr("Save mix"),Kind::Normal,act(Command::EditMix));
+        ui.text(tr("Audio profiles"),row,12.5,600,c.dim);
+        if !st.sound.active_mix.is_empty(){
+            ui.button(a.cut_top(40.).inset(4.,3.),None,tr("Restore"),Kind::Normal,act(Command::ApplyMix(None)));
+        }
+        for (i,p) in st.cfg.tools.extras.mixes.iter().enumerate(){
+            choice(ui,a.cut_top(40.).inset(0.,2.),&p.name,p.name==st.sound.active_mix,act(Command::ApplyMix(Some(i))));
+        }
+    }
     if st.sound.sessions.is_empty() {
         ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);
     }
@@ -830,7 +859,7 @@ mod tests {
     fn mixer_expands_to_five_sessions() {
         let look = lunet_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
-        let ctx = Ctx { codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
         assert_eq!(size(&st, ctx, Quick::Main), closed);

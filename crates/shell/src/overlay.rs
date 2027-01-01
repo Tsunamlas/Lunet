@@ -147,6 +147,7 @@ pub struct Shown {
     /// A monitor/DPI handoff is not a second opening animation.
     pub relocating_settings: bool,
     pub panel: Option<Panel>,
+    pub shelf: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
@@ -162,6 +163,8 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    Shelf,
+    Stack(usize),
     Bar(Island),
 }
 
@@ -416,6 +419,8 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
+    shelf: Option<Surface>,
+    stacks:[Option<Surface>;7],
     sheet: Option<Surface>,
     menu: Option<Surface>,
     tip: Option<Surface>,
@@ -470,7 +475,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { codex_shortcut: false, density: Default::default(), apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx: Ctx { fit:Default::default(), codex_shortcut: false, density: Default::default(), apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
             scale,
             show,
@@ -505,6 +510,8 @@ impl Overlay {
             bar: vec![],
             carriers: vec![],
             pop: None,
+            shelf: None,
+            stacks: Default::default(),
             sheet: None,
             menu: None,
             tip: None,
@@ -700,7 +707,7 @@ impl Overlay {
     pub fn wants_tint(&self, shown: &Shown) -> bool {
         self.side == Side::Here && (self.gutter.is_some() || self.strip_config.is_some_and(|b|
             b.style == lunet_core::config::StripStyle::Adaptive && b.color.is_none()))
-            && ![&shown.panel, &shown.menu, &shown.picker, &shown.tip].into_iter()
+            && ![&shown.panel, &shown.shelf, &shown.menu, &shown.picker, &shown.tip].into_iter()
                 .flatten().any(|p| p.monitor == self.m.id)
     }
 
@@ -724,7 +731,7 @@ impl Overlay {
         if show && !win::is_visible(self.show) {
             win::visible(self.show, true);
         }
-        let input = !hidden_for_game;
+        let input = !hidden_for_game || self.shelf.is_some() || self.stacks.iter().any(Option::is_some) || self.switching();
         if input != win::is_visible(self.input) {
             win::visible(self.input, input);
         }
@@ -737,7 +744,7 @@ impl Overlay {
         for (i, s) in &self.bar {
             point(s, Slot::Bar(*i));
         }
-        for id in [Slot::Menu, Slot::Pop, Slot::Sheet] {
+        for id in [Slot::Menu, Slot::Pop, Slot::Sheet, Slot::Shelf] {
             if let Some(s) = self.surface(id) {
                 point(s, id);
             }
@@ -828,7 +835,7 @@ impl Overlay {
             if let (Some((band, _)), Some(b)) = (&self.band, self.strip_config) { tint(band, b)?; }
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.shelf, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(self.stacks.iter_mut().flatten()) {
             let view = cx.for_view(&s.what, &self.m);
             if reuse && (!retint || s.island_bg.is_some()) {
                 if let Some(b) = s.island_bg.filter(|_| retint) { tint(&s.glass, b)?; }
@@ -977,6 +984,15 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let shelf=mine(&shown.shelf).filter(|_|st.can_shelve());
+        use crate::extras::shelf as shf;
+        let stacks:[Option<Panel>;7]=std::array::from_fn(|i|{
+            if !st.shelf_on(shf::MULTI)||!st.can_shelve()||shown.shelf.is_none(){return None;}
+            let (id,r)=st.extra.more.shelf.other(i)?.frame?;
+            (id==self.m.id).then_some(Panel{monitor:id,what:What::Deck(crate::views::deck::Deck::Stack(i)),from:r})
+        });
+        let stacks_appear=stacks.iter().zip(&self.stacks).any(|(want,old)|want.is_some()&&old.is_none());
+        let shelf_changed=self.shelf.is_some()!=shelf.is_some();
         self.background(st, panel.as_ref().map(|p| &p.what))?;
         // Audio decorations are optional. Never take down the bar if an
         // older graphics driver rejects a gradient brush.
@@ -987,7 +1003,8 @@ impl Overlay {
         // The number of visible apps can change even if the overflow panel
         // keeps its size, e.g. when a media title becomes shorter.
         let dirty =
-            if old_ctx.density != self.ctx.density || old_ctx.apps != self.ctx.apps || old_ctx.codex_shortcut != self.ctx.codex_shortcut { dirty | views::topic::APPS | views::topic::PILL | views::topic::LIMITS | views::topic::STATS } else { dirty };
+            if old_ctx.fit!=self.ctx.fit{views::topic::ALL}
+            else if old_ctx.density != self.ctx.density || old_ctx.apps != self.ctx.apps || old_ctx.codex_shortcut != self.ctx.codex_shortcut { dirty | views::topic::APPS | views::topic::PILL | views::topic::LIMITS | views::topic::STATS } else { dirty };
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -1123,6 +1140,21 @@ impl Overlay {
         let rect_of = |p: &Panel, cx: &Cx| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Deck(crate::views::deck::Deck::Stack(_))=>shf::fit(p.from,cx.ctx.w,cx.ctx.h),
+                What::Deck(crate::views::deck::Deck::Shelf) => {
+                    let saved=st.extra.more.shelf.frame;
+                    let size=saved.map_or(s,|(_,r)|(r.w,r.h));
+                    let r=saved.filter(|(id,_)| *id==self.m.id).map(|(_,r)|r)
+                        .unwrap_or_else(||layout::above(st,cx.ctx,p.from,size,10.));
+                    let mut r = r;
+                    if st.extra.more.shelf.preview.is_some(){
+                        r.w=r.w.max(s.0);r.h=r.h.max(s.1);
+                    }else if st.extra.more.shelf.expanded {
+                        r.w = r.w.max(350.);
+                        r.h = r.h.max(s.1.min(360.));
+                    }
+                    crate::extras::shelf::fit(r,cx.ctx.w,cx.ctx.h)
+                }
                 What::Settings(_) => {
                     let mut r = layout::middle(cx.ctx, s);
                     if let Some((_, x, y)) = st.settings_origin.filter(|(id, _, _)| *id == self.m.id) {
@@ -1141,13 +1173,15 @@ impl Overlay {
             }
         };
         let preview_dy = if bottom { 7.0 } else { -7.0 } * self.scale;
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
-        for (slot, want, anchor) in slots {
+        if stacks_appear || shelf_changed && shelf.is_some(){self.vanish(false); self.raise();}
+        let slots = [(&mut self.shelf, shelf, edge), (&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let more=self.stacks.iter_mut().zip(stacks).map(|(slot,p)|(slot,p,edge));
+        for (slot, want, anchor) in slots.into_iter().chain(more) {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let cx = cx.for_view(&p.what, &self.m);
                     let r = rect_of(&p, &cx);
-                    let jump = matches!(p.what, What::Settings(_)) || (matches!(p.what, What::Menu(_)) && s.what != p.what);
+                    let jump = matches!(p.what, What::Settings(_) | What::Deck(crate::views::deck::Deck::Shelf | crate::views::deck::Deck::Stack(_))) || (matches!(p.what, What::Menu(_)) && s.what != p.what);
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || crate::views::flows(&s.what,&p.what) || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     let glide = matches!(&p.what, What::Windows(_)) && (s.what != p.what || s.rect != r);
@@ -1172,14 +1206,16 @@ impl Overlay {
                     let cx = cx.for_view(&p.what, &self.m);
                     let r = rect_of(&p, &cx);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
-                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    if matches!(p.what,What::Deck(crate::views::deck::Deck::Shelf|crate::views::deck::Deck::Stack(_))){
+                        self.panels.Children()?.InsertAtBottom(&s.glass.root)?;
+                    }else{self.panels.Children()?.InsertAtTop(&s.glass.root)?;}
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x * self.scale / cx.scale, p.from.y * self.scale / cx.scale),
                         What::Start => (r.cx(), if bottom { r.bottom() } else { r.y }),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
-                    if shown.relocating_settings && matches!(p.what, What::Settings(_)) {
+                    if !st.shelf_on(shf::ANIMATE) && matches!(p.what,What::Deck(crate::views::deck::Deck::Shelf|crate::views::deck::Deck::Stack(_))) || shown.relocating_settings && matches!(p.what, What::Settings(_) | What::Deck(crate::views::deck::Deck::Shelf)) {
                         s.glass.show()?;
                     } else if matches!(p.what, What::Windows(_)) {
                         let time = motion.popover().mul_f32(1.4);
@@ -1195,7 +1231,7 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    if shown.relocating_settings && matches!(s.what, What::Settings(_)) {
+                    if !st.shelf_on(shf::ANIMATE) && matches!(s.what,What::Deck(crate::views::deck::Deck::Shelf|crate::views::deck::Deck::Stack(_))) || shown.relocating_settings && matches!(s.what, What::Settings(_) | What::Deck(crate::views::deck::Deck::Shelf)) {
                         s.glass.hide()?;
                     } else if matches!(s.what, What::Windows(_)) {
                         let time = motion.popover().mul_f32(1.1);
@@ -1207,6 +1243,15 @@ impl Overlay {
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
+            }
+        }
+        if let Some(s)=&self.shelf {
+            let dim=if st.shelf_on(shf::OPACITY){st.extra.more.shelf.dim}else{0};
+            s.glass.root.SetOpacity(1.-dim as f32/100.)?;
+        }
+        for (i,slot) in self.stacks.iter().enumerate(){
+            if let (Some(s),Some(other))=(slot,st.extra.more.shelf.other(i)){
+                s.glass.root.SetOpacity(if st.shelf_on(shf::OPACITY){1.-other.dim as f32/100.}else{1.})?;
             }
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
@@ -1381,10 +1426,17 @@ impl Overlay {
     }
 
     /// Take clicks exactly where there is glass.
+    fn switching(&self) -> bool {
+        self.sheet.as_ref().is_some_and(|s| s.what == What::Switcher)
+    }
     fn mask(&mut self, st: &State) {
         self.sync_gap(st);
         let k = self.scale;
         let mut v: Vec<_> = vec![];
+        // Keep the game from handling WM_SETCURSOR outside the thumbnails.
+        if self.switching() {
+            v.push((0, 0, self.m.w, self.m.h, 0));
+        }
         if self.full_width() && self.side == Side::Here {
             let h = layout::strip_px(st, k);
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - h } else { 0 };
@@ -1406,7 +1458,7 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.shelf, &self.sheet, &self.menu].into_iter().flatten()).chain(self.stacks.iter().flatten()) {
             let k = view_scale(&s.what, self.scale, self.m.scale);
             if let Some(a) = s.page.out.toast {
                 let t = px(a.offset(s.rect.x,s.rect.y),k);
@@ -1454,7 +1506,7 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
+        for (slot, s) in [(Slot::Shelf,&mut self.shelf),(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
@@ -1474,6 +1526,8 @@ impl Overlay {
             Slot::Menu => self.menu.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Shelf => self.shelf.as_ref(),
+            Slot::Stack(i)=>self.stacks.get(i)?.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
@@ -1484,13 +1538,16 @@ impl Overlay {
             Slot::Menu => self.menu.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Shelf => self.shelf.as_mut(),
+            Slot::Stack(i)=>self.stacks.get_mut(i)?.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
         Some(f(&cx.for_view(&surface.what, &self.m), surface))
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Shelf];
+        slots.extend((0..7).map(Slot::Stack));
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -1807,7 +1864,7 @@ impl Overlay {
     }
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&self, gone: bool) {
-        win::visible(self.input, !gone);
+        win::visible(self.input, !gone || self.shelf.is_some() || self.stacks.iter().any(Option::is_some) || self.switching());
     }
 
     /// Finish what was scheduled. Returns when to look again.
@@ -1818,7 +1875,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.shelf, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(self.stacks.iter_mut().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

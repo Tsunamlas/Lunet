@@ -1,5 +1,6 @@
 //! Volume, outputs, per-app volume, and the live levels behind the music animation.
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
+mod mix;
 use crate::util::{process_path, take};
 use crate::Post;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -136,6 +137,7 @@ pub struct Session {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
+    pub active_mix:String,
     pub volume: f32,
     pub muted: bool,
     /// Id of the output in use; empty when there is none.
@@ -154,6 +156,8 @@ pub enum Cmd {
     Session(String, f32),
     SessionStep(String, Vec<String>, i32),
     SessionMute(String, bool),
+    Mix(String, Option<lunet_core::extras::Mix>,bool),
+    RestoreProfiles(Sender<()>),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
 }
@@ -366,6 +370,7 @@ pub fn start_with_feedback(post: Post<Sound>, feedback: Post<(String,Option<u8>)
         let subscribed = e.RegisterEndpointNotificationCallback(&on_device).is_ok();
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
+        let mut profiles=mix::Profiles::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
@@ -375,6 +380,8 @@ pub fn start_with_feedback(post: Post<Sound>, feedback: Post<(String,Option<u8>)
             let id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
             if open.as_ref().map_or("", |o| o.2.as_str()) != id {
                 if let Some(o) = open.take() {
+                    if !profiles.active().is_empty(){profiles.apply(&o.0,None,false);}
+                    profiles=mix::Profiles::default();
                     let _ = o.1.UnregisterControlChangeNotify(&on_volume);
                 }
                 if let Some(d) = current {
@@ -419,6 +426,11 @@ pub fn start_with_feedback(post: Post<Sound>, feedback: Post<(String,Option<u8>)
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
+                    Cmd::Mix(expected,m,temp) if *expected==id && !id.is_empty() &&
+                        m.as_ref().is_none_or(|profile|profile.output.is_empty()||profile.output==id)=>{
+                        profiles.apply(d,m.as_ref(),*temp);
+                    }
+                    Cmd::RestoreProfiles(_) if !profiles.active().is_empty()=>profiles.apply(d,None,false),
                     Cmd::Session(exe, x) => {
                         for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
@@ -443,6 +455,7 @@ pub fn start_with_feedback(post: Post<Sound>, feedback: Post<(String,Option<u8>)
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::RestoreProfiles(done)=>{let _=done.send(());}
                 _ => {}
             }
             let scan = rescan.swap(false,Relaxed) || !subscribed || last.device != id
@@ -453,7 +466,7 @@ pub fn start_with_feedback(post: Post<Sound>, feedback: Post<(String,Option<u8>)
                     last.devices.clone()
                 })
             } else { last.devices.clone() };
-            let mut now = Sound { device: id, devices: outputs, ..Default::default() };
+            let mut now = Sound { device: id, devices: outputs, active_mix:profiles.active(), ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
